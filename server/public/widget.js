@@ -1,0 +1,428 @@
+/*!
+ * FormFlow embeddable form widget.
+ *
+ * Usage on any verified website:
+ *   <div data-formflow="FORM_KEY"></div>
+ *   <script src="https://YOUR-API/widget.js" async></script>
+ *
+ * Optional attributes on the div:
+ *   data-hide-title="true"     hide the form name
+ * Theme with CSS variables on the div, e.g.  [data-formflow] { --ff-primary: #e11d48; }
+ * Events (bubble from the div): "formflow:submit"
+ * For SPAs: call window.FormFlow.mount() after inserting new divs.
+ *
+ * Renders inside a Shadow DOM so the host site's CSS can't break it and vice versa.
+ * All user-provided text is inserted with textContent (never innerHTML), so it is XSS-safe.
+ */
+(function () {
+  'use strict';
+
+  if (window.FormFlow && window.FormFlow.__loaded) {
+    window.FormFlow.mount();
+    return;
+  }
+
+  var currentScript =
+    document.currentScript || document.querySelector('script[src*="/widget.js"]');
+  var API_BASE = '';
+  try {
+    API_BASE = new URL(currentScript.src).origin;
+  } catch (e) {
+    console.error('[FormFlow] Could not determine API URL from script src.');
+    return;
+  }
+
+  var INPUT_TYPES = { text: 'text', email: 'email', phone: 'tel', number: 'number', date: 'date' };
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  var PHONE_RE = /^\+?[0-9][0-9\s\-().]{5,19}$/;
+
+  var STYLES = [
+    ':host{display:block;--ff-primary:#4f46e5;--ff-primary-text:#fff;--ff-text:#111827;--ff-muted:#6b7280;',
+    '--ff-border:#d1d5db;--ff-bg:#fff;--ff-error:#dc2626;--ff-radius:10px;',
+    '--ff-font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;}',
+    '*{box-sizing:border-box}',
+    '.ff{font-family:var(--ff-font);color:var(--ff-text);background:var(--ff-bg);font-size:15px;line-height:1.5;max-width:560px}',
+    '.ff-title{font-size:20px;font-weight:650;margin:0 0 16px}',
+    '.ff-field{margin:0 0 14px;border:0;padding:0}',
+    '.ff-label{display:block;font-weight:550;margin:0 0 6px;font-size:14px}',
+    '.ff-req{color:var(--ff-error);margin-left:2px}',
+    '.ff-input{width:100%;font:inherit;color:inherit;background:#fff;border:1px solid var(--ff-border);border-radius:var(--ff-radius);padding:10px 12px;outline:none;transition:border-color .15s,box-shadow .15s}',
+    '.ff-input:focus{border-color:var(--ff-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--ff-primary) 20%,transparent)}',
+    'textarea.ff-input{min-height:96px;resize:vertical}',
+    '.ff-invalid .ff-input{border-color:var(--ff-error)}',
+    '.ff-choice{display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;font-size:14px}',
+    '.ff-choice input{width:16px;height:16px;accent-color:var(--ff-primary);margin:0}',
+    '.ff-error{color:var(--ff-error);font-size:13px;margin-top:4px;min-height:0}',
+    '.ff-error:empty{display:none}',
+    '.ff-btn{font:inherit;font-weight:600;background:var(--ff-primary);color:var(--ff-primary-text);border:0;border-radius:var(--ff-radius);padding:11px 20px;cursor:pointer;width:100%;transition:opacity .15s}',
+    '.ff-btn:hover{opacity:.92}.ff-btn:disabled{opacity:.6;cursor:wait}',
+    '.ff-form-error{color:var(--ff-error);font-size:14px;margin:10px 0 0}',
+    '.ff-form-error:empty{display:none}',
+    '.ff-status{color:var(--ff-muted);padding:12px 0}',
+    '.ff-success{padding:20px;border-radius:var(--ff-radius);background:#ecfdf5;color:#065f46;font-weight:500}',
+    '.ff-closed{padding:20px;border-radius:var(--ff-radius);background:#f3f4f6;color:#374151}',
+    '.ff-hp{position:absolute!important;left:-10000px!important;width:1px;height:1px;overflow:hidden}',
+  ].join('');
+
+  function h(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      for (var k in attrs) {
+        if (!Object.prototype.hasOwnProperty.call(attrs, k) || attrs[k] == null || attrs[k] === false) continue;
+        if (k === 'text') node.textContent = attrs[k];
+        else if (k === 'class') node.className = attrs[k];
+        else node.setAttribute(k, attrs[k] === true ? '' : String(attrs[k]));
+      }
+    }
+    (children || []).forEach(function (c) {
+      if (c) node.appendChild(c);
+    });
+    return node;
+  }
+
+  function parseResponse(res) {
+    return res
+      .json()
+      .catch(function () {
+        return {};
+      })
+      .then(function (body) {
+        if (!res.ok) {
+          var err = new Error(body.error || 'Request failed (' + res.status + ')');
+          err.body = body;
+          throw err;
+        }
+        return body;
+      });
+  }
+
+  function friendlyError(err) {
+    if (err instanceof TypeError) return 'Unable to reach the form server. Please check your connection and try again.';
+    return err.message || 'Something went wrong. Please try again.';
+  }
+
+  function renderStatus(container, text) {
+    container.textContent = '';
+    container.appendChild(h('div', { class: 'ff-status', role: 'status', text: text }));
+  }
+
+  function buildControl(field, inputId) {
+    var common = { id: inputId, name: field.id, class: 'ff-input', 'aria-describedby': inputId + '-err' };
+    if (field.required) common['aria-required'] = 'true';
+
+    if (field.type === 'textarea') {
+      return h(
+        'textarea',
+        Object.assign({ placeholder: field.placeholder, maxlength: field.maxLength || 5000, minlength: field.minLength, rows: 4 }, common),
+      );
+    }
+    if (field.type === 'select') {
+      var opts = [h('option', { value: '', text: field.placeholder || 'Select…' })];
+      field.options.forEach(function (o) {
+        opts.push(h('option', { value: o, text: o }));
+      });
+      return h('select', common, opts);
+    }
+    if (field.type === 'radio' || field.type === 'checkbox') {
+      var group = h('div', { role: field.type === 'radio' ? 'radiogroup' : 'group', 'aria-labelledby': inputId + '-label', id: inputId });
+      field.options.forEach(function (o) {
+        group.appendChild(
+          h('label', { class: 'ff-choice' }, [
+            h('input', { type: field.type, name: field.id, value: o }),
+            h('span', { text: o }),
+          ]),
+        );
+      });
+      return group;
+    }
+    var autocomplete = field.type === 'email' ? 'email' : field.type === 'phone' ? 'tel' : /name/.test(field.id) ? 'name' : 'on';
+    var numericPattern = field.pattern === 'digits' || field.pattern === 'in_pincode';
+    return h(
+      'input',
+      Object.assign(
+        {
+          type: INPUT_TYPES[field.type] || 'text',
+          placeholder: field.placeholder,
+          maxlength: field.type === 'text' ? field.maxLength || 500 : null,
+          minlength: field.type === 'text' ? field.minLength : null,
+          min: field.type === 'number' ? field.min : field.dateRule === 'future' ? isoDay(0) : null,
+          max: field.type === 'number' ? field.max : field.dateRule === 'past' ? isoDay(0) : null,
+          autocomplete: autocomplete,
+          inputmode: field.type === 'phone' ? 'tel' : numericPattern ? 'numeric' : null,
+          autocapitalize: field.pattern === 'pan' ? 'characters' : null,
+        },
+        common,
+      ),
+    );
+  }
+
+  function isoDay(offsetDays) {
+    var d = new Date(Date.now() + offsetDays * 86400000);
+    var m = d.getMonth() + 1;
+    var day = d.getDate();
+    return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+  }
+
+  var regexCache = {};
+  function patternRegex(field) {
+    if (!field.patternSource) return null;
+    var key = field.patternFlags + '/' + field.patternSource;
+    if (!(key in regexCache)) {
+      try {
+        regexCache[key] = new RegExp(field.patternSource, field.patternFlags || '');
+      } catch (e) {
+        regexCache[key] = null; // very old browser without \p{L}: the server still validates
+      }
+    }
+    return regexCache[key];
+  }
+
+  function readValue(formEl, field) {
+    if (field.type === 'checkbox') {
+      return Array.prototype.slice
+        .call(formEl.querySelectorAll('input[name="' + field.id + '"]:checked'))
+        .map(function (i) {
+          return i.value;
+        });
+    }
+    if (field.type === 'radio') {
+      var checked = formEl.querySelector('input[name="' + field.id + '"]:checked');
+      return checked ? checked.value : '';
+    }
+    var el = formEl.querySelector('[name="' + field.id + '"]');
+    return el ? el.value.trim() : '';
+  }
+
+  /** Mirrors the server's rules for instant feedback. The server remains the source of truth. */
+  function clientValidate(field, value) {
+    var empty = value === '' || (Array.isArray(value) && value.length === 0);
+    if (empty) return field.required ? 'This field is required' : null;
+    if (field.type === 'email' && !EMAIL_RE.test(value)) return 'Enter a valid email address';
+    if (field.minLength && value.length < field.minLength) return 'Enter at least ' + field.minLength + ' characters';
+    if (field.maxLength && value.length > field.maxLength) return 'Keep it under ' + field.maxLength + ' characters';
+    var re = patternRegex(field);
+    if (re && !re.test(value)) return field.patternMessage;
+    if (field.type === 'phone' && !re && !PHONE_RE.test(value)) return 'Enter a valid phone number';
+    if (field.type === 'number') {
+      var n = Number(value);
+      if (!isFinite(n)) return 'Enter a valid number';
+      if (field.min != null && n < field.min) return 'Must be at least ' + field.min;
+      if (field.max != null && n > field.max) return 'Must be at most ' + field.max;
+    }
+    if (field.type === 'date') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'Enter a valid date';
+      if (field.dateRule === 'past' && value > isoDay(1)) return 'Date must be in the past';
+      if (field.dateRule === 'future' && value < isoDay(-1)) return 'Date must be in the future';
+    }
+    return null;
+  }
+
+  function renderForm(container, host, key, form) {
+    container.textContent = '';
+    var refs = {};
+    var formEl = h('form', { class: 'ff-form', novalidate: true });
+
+    if (host.getAttribute('data-hide-title') !== 'true') {
+      container.appendChild(h('h3', { class: 'ff-title', text: form.name }));
+    }
+
+    form.fields.forEach(function (field) {
+      var inputId = 'ff-' + field.id;
+      var isGroup = field.type === 'radio' || field.type === 'checkbox';
+      var label = h(isGroup ? 'div' : 'label', { class: 'ff-label', id: inputId + '-label', for: isGroup ? null : inputId }, [
+        document.createTextNode(field.label),
+        field.required ? h('span', { class: 'ff-req', 'aria-hidden': 'true', text: '*' }) : null,
+      ]);
+      var error = h('div', { class: 'ff-error', id: inputId + '-err', 'aria-live': 'polite' });
+      var wrap = h('div', { class: 'ff-field' }, [label, buildControl(field, inputId), error]);
+      refs[field.id] = { wrap: wrap, error: error };
+      formEl.appendChild(wrap);
+    });
+
+    // Honeypot: invisible to humans, bots tend to fill it.
+    formEl.appendChild(
+      h('div', { class: 'ff-hp', 'aria-hidden': 'true' }, [
+        h('input', { type: 'text', name: '_hp', tabindex: '-1', autocomplete: 'off' }),
+      ]),
+    );
+
+    var button = h('button', { type: 'submit', class: 'ff-btn', text: form.submitLabel || 'Submit' });
+    var formError = h('div', { class: 'ff-form-error', role: 'alert' });
+    formEl.appendChild(button);
+    formEl.appendChild(formError);
+    container.appendChild(formEl);
+
+    function setFieldError(id, message) {
+      var ref = refs[id];
+      if (!ref) return false;
+      ref.error.textContent = message || '';
+      ref.wrap.classList.toggle('ff-invalid', !!message);
+      var control = ref.wrap.querySelector('input,select,textarea');
+      if (control) control.setAttribute('aria-invalid', message ? 'true' : 'false');
+      return true;
+    }
+
+    // Live validation: check a field when the user leaves it, then re-check as they fix it.
+    form.fields.forEach(function (field) {
+      var ref = refs[field.id];
+      var validateNow = function () {
+        setFieldError(field.id, clientValidate(field, readValue(formEl, field)));
+      };
+      ref.wrap.addEventListener('focusout', function (e) {
+        if (!ref.wrap.contains(e.relatedTarget)) {
+          ref.touched = true;
+          validateNow();
+        }
+      });
+      ref.wrap.addEventListener('input', function () {
+        if (ref.touched || ref.wrap.classList.contains('ff-invalid')) validateNow();
+      });
+      ref.wrap.addEventListener('change', function () {
+        if (field.type === 'radio' || field.type === 'checkbox' || field.type === 'select') validateNow();
+      });
+    });
+
+    formEl.addEventListener('submit', function (event) {
+      event.preventDefault();
+      formError.textContent = '';
+      var payload = {};
+      var firstInvalid = null;
+
+      form.fields.forEach(function (field) {
+        var value = readValue(formEl, field);
+        var msg = clientValidate(field, value);
+        setFieldError(field.id, msg);
+        if (msg && !firstInvalid) firstInvalid = field.id;
+        payload[field.id] = value;
+      });
+      payload._hp = formEl.querySelector('input[name="_hp"]').value;
+      payload._meta = leadMeta();
+
+      if (firstInvalid) {
+        var target = refs[firstInvalid].wrap.querySelector('input,select,textarea');
+        if (target) target.focus();
+        return;
+      }
+
+      button.disabled = true;
+      var originalLabel = button.textContent;
+      button.textContent = 'Submitting…';
+
+      var send = function () {
+        payload._t = form.token;
+        return fetch(API_BASE + '/api/public/forms/' + encodeURIComponent(key) + '/submissions', {
+          method: 'POST',
+          credentials: 'omit',
+          referrerPolicy: 'strict-origin-when-cross-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(payload),
+        }).then(parseResponse);
+      };
+
+      send()
+        .catch(function (err) {
+          // Page left open for a long time: get a fresh token and retry once.
+          if (err.body && err.body.details && err.body.details.code === 'form_expired') {
+            return loadForm(key).then(function (fresh) {
+              if (fresh.closed) throw new Error(fresh.message);
+              form.token = fresh.token;
+              return send();
+            });
+          }
+          throw err;
+        })
+        .then(function (body) {
+          container.textContent = '';
+          container.appendChild(h('div', { class: 'ff-success', role: 'status', text: body.message || form.successMessage }));
+          host.dispatchEvent(new CustomEvent('formflow:submit', { bubbles: true, detail: { formKey: key } }));
+        })
+        .catch(function (err) {
+          button.disabled = false;
+          button.textContent = originalLabel;
+          var fieldErrors = err.body && err.body.details && err.body.details.fields;
+          if (fieldErrors) {
+            var unmatched = [];
+            Object.keys(fieldErrors).forEach(function (id) {
+              if (!setFieldError(id, fieldErrors[id])) unmatched.push(fieldErrors[id]);
+            });
+            formError.textContent = unmatched.length ? unmatched.join(' ') : err.message;
+          } else {
+            formError.textContent = friendlyError(err);
+          }
+        });
+    });
+  }
+
+  function loadForm(key) {
+    return fetch(API_BASE + '/api/public/forms/' + encodeURIComponent(key), {
+      credentials: 'omit',
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      headers: { Accept: 'application/json' },
+    }).then(parseResponse);
+  }
+
+  /** Lead source from the host page: UTM tags in its URL, the page itself, and where the visitor came from. */
+  function leadMeta() {
+    var meta = {};
+    try {
+      var params = new URLSearchParams(window.location.search);
+      ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'].forEach(function (k) {
+        var v = params.get(k);
+        if (v) meta[k] = v.slice(0, 200);
+      });
+      meta.pageUrl = window.location.origin + window.location.pathname;
+      if (document.referrer) meta.referrer = document.referrer.slice(0, 1000);
+    } catch (e) {
+      /* tracking is best-effort */
+    }
+    return meta;
+  }
+
+  function mount(host) {
+    var key = host.getAttribute('data-formflow');
+    if (!key || host.getAttribute('data-ff-mounted')) return;
+    host.setAttribute('data-ff-mounted', '1');
+
+    var root = host.shadowRoot || host.attachShadow({ mode: 'open' });
+    root.textContent = '';
+    root.appendChild(h('style', { text: STYLES }));
+    var container = h('div', { class: 'ff' });
+    root.appendChild(container);
+    renderStatus(container, 'Loading form…');
+
+    loadForm(key)
+      .then(function (form) {
+        if (form.closed) {
+          var text = form.message;
+          if (form.opensAt) text += ' It opens on ' + new Date(form.opensAt).toLocaleString() + '.';
+          container.textContent = '';
+          if (host.getAttribute('data-hide-title') !== 'true') container.appendChild(h('h3', { class: 'ff-title', text: form.name }));
+          container.appendChild(h('div', { class: 'ff-closed', role: 'status', text: text }));
+          return;
+        }
+        renderForm(container, host, key, form);
+      })
+      .catch(function (err) {
+        renderStatus(container, friendlyError(err));
+        console.warn('[FormFlow]', err.message);
+      });
+  }
+
+  function mountAll() {
+    var nodes = document.querySelectorAll('[data-formflow]');
+    for (var i = 0; i < nodes.length; i++) mount(nodes[i]);
+  }
+
+  // Shorthand: <script src=".../widget.js" data-form="KEY"></script> renders right where the script tag is.
+  var inlineKey = currentScript.getAttribute('data-form');
+  if (inlineKey && currentScript.parentNode) {
+    var slot = document.createElement('div');
+    slot.setAttribute('data-formflow', inlineKey);
+    currentScript.parentNode.insertBefore(slot, currentScript.nextSibling);
+  }
+
+  window.FormFlow = { mount: mountAll, __loaded: true };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountAll);
+  else mountAll();
+})();

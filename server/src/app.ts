@@ -1,0 +1,95 @@
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyError } from 'fastify';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { ZodError } from 'zod';
+import { config } from './config.js';
+import { prisma } from './db.js';
+import { HttpError } from './lib/errors.js';
+import { authRoutes } from './routes/auth.js';
+import { domainRoutes } from './routes/domains.js';
+import { formRoutes } from './routes/forms.js';
+import { publicRoutes } from './routes/public.js';
+import { responseRoutes } from './routes/responses.js';
+import { webhookRoutes } from './routes/webhooks.js';
+import { backfillSubmissionSources, migrateLegacyWebhooks } from './lib/backfill.js';
+
+// Paths resolve the same from src/ (tsx) and dist/ (compiled).
+const WIDGET_PATH = fileURLToPath(new URL('../public/widget.js', import.meta.url));
+const WEB_DIST = fileURLToPath(new URL('../../web/dist', import.meta.url));
+
+export async function buildApp() {
+  const app = Fastify({
+    logger: config.NODE_ENV === 'test' ? false : { level: 'info' },
+    trustProxy: config.TRUST_PROXY,
+    bodyLimit: 256 * 1024,
+  });
+
+  app.decorateRequest('user', null);
+
+  await app.register(helmet);
+  await app.register(cookie);
+  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+
+  app.setErrorHandler((error: FastifyError, req, reply) => {
+    if (error instanceof ZodError) {
+      return reply.status(400).send({
+        error: 'Validation failed',
+        issues: error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
+    if (error instanceof HttpError) {
+      return reply.status(error.statusCode).send({ error: error.message, ...(error.details ? { details: error.details } : {}) });
+    }
+    // Fastify's own client errors: bad JSON, body too large, rate limited, unsupported media type...
+    if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
+      return reply.status(error.statusCode).send({ error: error.message });
+    }
+    req.log.error(error);
+    return reply.status(500).send({ error: 'Something went wrong on our side. Please try again.' });
+  });
+
+  await app.register(authRoutes, { prefix: '/api/auth' });
+  await app.register(formRoutes, { prefix: '/api/forms' });
+  await app.register(domainRoutes, { prefix: '/api/domains' });
+  await app.register(publicRoutes, { prefix: '/api/public' });
+  await app.register(responseRoutes, { prefix: '/api/responses' });
+  await app.register(webhookRoutes, { prefix: '/api/webhooks' });
+
+  app.get('/api/health', async () => ({ ok: true }));
+
+  const widgetSource = readFileSync(WIDGET_PATH, 'utf8');
+  app.get('/widget.js', async (_req, reply) => {
+    return reply
+      .header('Content-Type', 'application/javascript; charset=utf-8')
+      .header('Cache-Control', config.isProd ? 'public, max-age=300' : 'no-cache')
+      .header('Cross-Origin-Resource-Policy', 'cross-origin')
+      .send(widgetSource);
+  });
+
+  // In production the server also serves the built dashboard (web/dist) as a single-page app.
+  const hasWeb = existsSync(WEB_DIST);
+  if (hasWeb) await app.register(fastifyStatic, { root: WEB_DIST, wildcard: false });
+
+  app.setNotFoundHandler(async (req, reply) => {
+    if (hasWeb && req.method === 'GET' && !req.url.startsWith('/api/') && req.headers.accept?.includes('text/html')) {
+      return reply.type('text/html').sendFile('index.html');
+    }
+    return reply.status(404).send({ error: 'Not found' });
+  });
+
+  app.addHook('onClose', async () => {
+    await prisma.$disconnect();
+  });
+
+  // Fill denormalized source columns for rows saved before they existed (no-op once done).
+  const migrated = await migrateLegacyWebhooks();
+  if (migrated) app.log.info(`Moved ${migrated} legacy form webhooks to the new webhooks table`);
+  const filled = await backfillSubmissionSources();
+  if (filled) app.log.info(`Backfilled source for ${filled} submissions`);
+
+  return app;
+}

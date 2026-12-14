@@ -1,0 +1,197 @@
+// Prototype uses SQLite. For production change provider to "postgresql" and update DATABASE_URL.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  sessions     Session[]
+  forms        Form[]
+  domains      Domain[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Domain {
+  id                String    @id @default(cuid())
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hostname          String
+  verifyToken       String
+  verifiedAt        DateTime?
+  /// dns | meta | file: the method that last succeeded
+  method            String?
+  includeSubdomains Boolean   @default(true)
+  lastCheckedAt     DateTime?
+  /// Consecutive failed re-checks while verified; 3 in a row revokes verification
+  failedChecks      Int       @default(0)
+  lastError         String?
+  createdAt         DateTime  @default(now())
+
+  @@unique([userId, hostname])
+  @@index([verifiedAt, lastCheckedAt])
+}
+
+model Form {
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  publicKey      String          @unique
+  name           String
+  /// JSON array of field definitions (validated by src/lib/fields.ts)
+  fields         String
+  submitLabel    String          @default("Submit")
+  successMessage String          @default("Thank you! Your response has been received.")
+  isActive       Boolean         @default(true)
+  /// JSON array of hostnames this form may run on; empty = all of the owner's verified domains
+  allowedHosts   String          @default("[]")
+  viewCount      Int             @default(0)
+  /// Deprecated: single legacy webhook. Moved into Webhook rows at startup (lib/backfill.ts); no longer read.
+  webhookUrl     String?
+  webhookSecret  String?
+  /// Schedule & limits: the form only accepts responses between opensAt and closesAt, up to maxSubmissions
+  opensAt        DateTime?
+  closesAt       DateTime?
+  maxSubmissions Int?
+  closedMessage  String          @default("This form is no longer accepting responses.")
+  /// JSON array of field ids (email/phone/text) whose value must be unique per form
+  dedupeFields   String          @default("[]")
+  /// JSON array of email addresses notified on every new response
+  notifyEmails   String          @default("[]")
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  submissions    Submission[]
+  submissionKeys SubmissionKey[]
+  webhooks       Webhook[]
+
+  @@index([userId])
+}
+
+model Submission {
+  id            String          @id @default(cuid())
+  formId        String
+  form          Form            @relation(fields: [formId], references: [id], onDelete: Cascade)
+  /// JSON object keyed by field id
+  data          String
+  originHost    String
+  userAgent     String?
+  /// Summary of submission.created deliveries: pending | delivered | failed (null when no webhook was active)
+  webhookStatus String?
+  webhookError  String?
+  /// JSON: lead source (utm_source, utm_medium, utm_campaign, utm_term, utm_content, pageUrl, referrer)
+  meta          String          @default("{}")
+  /// Denormalized from meta for indexed filtering/sorting: "google / cpc", "facebook.com", "Direct". Null = not computed yet (backfilled at startup).
+  source        String?
+  utmCampaign   String?
+  createdAt     DateTime        @default(now())
+  keys          SubmissionKey[]
+
+  @@index([formId, createdAt])
+  @@index([formId, source])
+  @@index([formId, originHost])
+  @@index([createdAt])
+}
+
+/// Hashed values of de-duplicated fields. The unique index makes duplicate prevention race-free.
+model SubmissionKey {
+  id           String     @id @default(cuid())
+  formId       String
+  form         Form       @relation(fields: [formId], references: [id], onDelete: Cascade)
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  fieldId      String
+  /// sha256 of the normalized value: the raw email/phone is not duplicated here
+  valueHash    String
+
+  @@unique([formId, fieldId, valueHash])
+  @@index([submissionId])
+}
+
+model Webhook {
+  id                  String            @id @default(cuid())
+  formId              String
+  form                Form              @relation(fields: [formId], references: [id], onDelete: Cascade)
+  name                String            @default("")
+  url                 String
+  /// HMAC-SHA256 signing secret (whsec_...)
+  secret              String
+  /// JSON array: submission.created | submission.deleted
+  events              String            @default("[\"submission.created\"]")
+  /// json | form (application/x-www-form-urlencoded)
+  format              String            @default("json")
+  /// JSON array of {name, value} custom request headers (e.g. Authorization for a CRM)
+  headers             String            @default("[]")
+  /// JSON object fieldId -> outgoing key, to match a CRM's field names
+  fieldMap            String            @default("{}")
+  isActive            Boolean           @default(true)
+  /// Deliveries that finally failed in a row; reset by any success. Auto-disables at the threshold.
+  consecutiveFailures Int               @default(0)
+  disabledReason      String?
+  lastDeliveryAt      DateTime?
+  lastSuccessAt       DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  deliveries          WebhookDelivery[]
+
+  @@index([formId])
+}
+
+/// One event sent to one webhook, persisted so retries survive restarts. Rows are pruned after WEBHOOK_LOG_DAYS.
+model WebhookDelivery {
+  id             String    @id @default(cuid())
+  webhookId      String
+  webhook        Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  formId         String
+  /// No foreign key: submission.deleted deliveries outlive the submission
+  submissionId   String?
+  /// submission.created | submission.deleted | ping
+  event          String
+  /// JSON event envelope; the request body is rendered from it at send time (format/field map apply to retries)
+  payload        String
+  /// pending | retrying | success | failed
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  maxAttempts    Int
+  nextAttemptAt  DateTime?
+  /// Claim lock so two workers never send the same delivery
+  lockedUntil    DateTime?
+  responseStatus Int?
+  responseBody   String?
+  error          String?
+  durationMs     Int?
+  /// Last attempt's request (custom header values masked)
+  requestHeaders String?
+  requestBody    String?
+  /// JSON array of {at, status?, error?, durationMs}
+  attemptLog     String    @default("[]")
+  /// Test pings and manual redeliveries
+  manual         Boolean   @default(false)
+  redeliveryOf   String?
+  redeliveredAt  DateTime?
+  createdAt      DateTime  @default(now())
+  completedAt    DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@index([webhookId, createdAt])
+  @@index([formId, createdAt])
+  @@index([submissionId])
+  @@index([completedAt])
+}
