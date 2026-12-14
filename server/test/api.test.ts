@@ -67,8 +67,10 @@ describe('API flow', () => {
       payload: { name: 'Admin', email: adminEmail.toUpperCase(), password: 'supersecret1' },
     });
     assert.equal(res.statusCode, 201, res.body);
-    assert.equal(res.json().user.email, adminEmail);
     cookie = sessionCookie(res);
+    const me = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
+    assert.equal(me.json().user.email, adminEmail);
+    assert.equal(me.json().role.isOwner, true, 'sign-up makes you the owner of a new company');
     assert.match(String(res.headers['set-cookie']), /HttpOnly/i);
 
     const dup = await app.inject({

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../api';
+import { useAuth } from '../auth';
 import { WEBHOOK_EVENTS, type DeliveryDetail, type FormField, type Webhook, type WebhookInput } from '../types';
 import { CopyButton } from './CopyButton';
 
@@ -71,6 +72,7 @@ const clean = (v: WebhookInput): WebhookInput => ({
 export function WebhooksPanel({ formId, fields }: { formId: string; fields: FormField[] }) {
   const [hooks, setHooks] = useState<Webhook[] | null>(null);
   const [editing, setEditing] = useState<string | 'new' | null>(null);
+  const canManage = useAuth().can('webhooks.manage');
   const [error, setError] = useState('');
   const [tests, setTests] = useState<Record<string, DeliveryDetail | 'busy'>>({});
 
@@ -133,7 +135,7 @@ export function WebhooksPanel({ formId, fields }: { formId: string; fields: Form
           <Link className="btn btn-ghost btn-sm" to={`/webhooks?form=${formId}`}>
             Delivery log
           </Link>
-          {editing !== 'new' && (
+          {canManage && editing !== 'new' && (
             <button className="btn btn-secondary btn-sm" onClick={() => setEditing('new')} disabled={(hooks?.length ?? 0) >= MAX_WEBHOOKS} title={(hooks?.length ?? 0) >= MAX_WEBHOOKS ? `At most ${MAX_WEBHOOKS} webhooks per form` : ''}>
               + Add webhook
             </button>
@@ -206,21 +208,27 @@ export function WebhooksPanel({ formId, fields }: { formId: string; fields: Form
                 <TestResult result={tests[w.id]} />
               </div>
               <div className="hook-actions">
-                <button className="btn btn-secondary btn-sm" onClick={() => test(w)} disabled={tests[w.id] === 'busy'}>
-                  {tests[w.id] === 'busy' ? 'Sending…' : 'Send test'}
-                </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => setEditing(w.id)}>
-                  Edit
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={() => toggle(w)}>
-                  {w.isActive ? 'Pause' : 'Turn on'}
-                </button>
+                {canManage && (
+                  <>
+                    <button className="btn btn-secondary btn-sm" onClick={() => test(w)} disabled={tests[w.id] === 'busy'}>
+                      {tests[w.id] === 'busy' ? 'Sending…' : 'Send test'}
+                    </button>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setEditing(w.id)}>
+                      Edit
+                    </button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => toggle(w)}>
+                      {w.isActive ? 'Pause' : 'Turn on'}
+                    </button>
+                  </>
+                )}
                 <Link className="btn btn-ghost btn-sm" to={`/webhooks?webhook=${w.id}`}>
                   Log
                 </Link>
-                <button className="icon-btn danger" onClick={() => remove(w)} title="Delete webhook" aria-label="Delete webhook">
-                  ✕
-                </button>
+                {canManage && (
+                  <button className="icon-btn danger" onClick={() => remove(w)} title="Delete webhook" aria-label="Delete webhook">
+                    ✕
+                  </button>
+                )}
               </div>
             </div>
           ),

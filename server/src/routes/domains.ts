@@ -1,7 +1,7 @@
 import type { Domain } from '@prisma/client';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { currentUser, requireAuth } from '../auth.js';
+import { audit, can, orgIdOf, requireAuth } from '../auth.js';
 import { config } from '../config.js';
 import { isUniqueViolation, prisma } from '../db.js';
 import { randomToken } from '../lib/crypto.js';
@@ -9,7 +9,7 @@ import { normalizeHostname, VERIFY_METHODS, verificationInstructions } from '../
 import { HttpError, notFound } from '../lib/errors.js';
 import { checkAndRecord, MAX_FAILED_CHECKS } from '../lib/reverify.js';
 
-const MAX_DOMAINS_PER_USER = 20;
+const MAX_DOMAINS_PER_COMPANY = 20;
 
 const addBody = z
   .object({ hostname: z.string().min(1, 'Enter a domain').max(300), includeSubdomains: z.boolean().default(true) })
@@ -45,30 +45,31 @@ function serializeDomain(d: Domain) {
 export const domainRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', requireAuth);
 
-  async function findOwnedDomain(userId: string, id: string) {
-    const domain = await prisma.domain.findFirst({ where: { id, userId } });
+  async function findOwnedDomain(orgId: string, id: string) {
+    const domain = await prisma.domain.findFirst({ where: { id, orgId } });
     if (!domain) throw notFound('Domain');
     return domain;
   }
 
-  app.get('/', async (req) => {
-    const domains = await prisma.domain.findMany({ where: { userId: currentUser(req).id }, orderBy: { createdAt: 'asc' } });
+  app.get('/', { preHandler: can('domains.view') }, async (req) => {
+    const domains = await prisma.domain.findMany({ where: { orgId: orgIdOf(req) }, orderBy: { createdAt: 'asc' } });
     return { domains: domains.map(serializeDomain) };
   });
 
-  app.post('/', async (req, reply) => {
-    const user = currentUser(req);
+  app.post('/', { preHandler: can('domains.manage') }, async (req, reply) => {
+    const orgId = orgIdOf(req);
     const body = addBody.parse(req.body);
     const hostname = normalizeHostname(body.hostname);
     if (!hostname) throw new HttpError(400, 'Enter a valid public domain, like example.com');
 
-    const count = await prisma.domain.count({ where: { userId: user.id } });
-    if (count >= MAX_DOMAINS_PER_USER) throw new HttpError(400, `You can add up to ${MAX_DOMAINS_PER_USER} domains`);
+    const count = await prisma.domain.count({ where: { orgId } });
+    if (count >= MAX_DOMAINS_PER_COMPANY) throw new HttpError(400, `You can add up to ${MAX_DOMAINS_PER_COMPANY} domains`);
 
     try {
       const domain = await prisma.domain.create({
-        data: { userId: user.id, hostname, verifyToken: randomToken(18), includeSubdomains: body.includeSubdomains },
+        data: { orgId, hostname, verifyToken: randomToken(18), includeSubdomains: body.includeSubdomains },
       });
+      await audit(req, 'domain.added', { targetType: 'domain', targetId: domain.id, meta: { hostname } });
       return reply.status(201).send({ domain: serializeDomain(domain) });
     } catch (err) {
       if (isUniqueViolation(err)) throw new HttpError(409, `${hostname} is already added`);
@@ -76,30 +77,32 @@ export const domainRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  app.patch('/:id', async (req) => {
+  app.patch('/:id', { preHandler: can('domains.manage') }, async (req) => {
     const { id } = idParam.parse(req.params);
     const body = patchBody.parse(req.body);
-    await findOwnedDomain(currentUser(req).id, id);
+    await findOwnedDomain(orgIdOf(req), id);
     const domain = await prisma.domain.update({ where: { id }, data: body });
     return { domain: serializeDomain(domain) };
   });
 
   /** Verify a pending domain, or re-check a verified one. Tries all methods unless one is given. */
-  app.post('/:id/verify', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+  app.post('/:id/verify', { preHandler: can('domains.manage'), config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { method } = verifyBody.parse(req.body ?? {});
-    const existing = await findOwnedDomain(currentUser(req).id, id);
+    const existing = await findOwnedDomain(orgIdOf(req), id);
     const { domain, results } = await checkAndRecord(existing, method ? [method] : VERIFY_METHODS);
     if (!domain.verifiedAt) {
       throw new HttpError(422, 'Verification failed. None of the checks passed yet; see details below.', { checks: results });
     }
+    if (!existing.verifiedAt) await audit(req, 'domain.verified', { targetType: 'domain', targetId: id, meta: { hostname: domain.hostname, method: domain.method } });
     return { domain: serializeDomain(domain), checks: results };
   });
 
-  app.delete('/:id', async (req, reply) => {
+  app.delete('/:id', { preHandler: can('domains.manage') }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    await findOwnedDomain(currentUser(req).id, id);
+    const domain = await findOwnedDomain(orgIdOf(req), id);
     await prisma.domain.delete({ where: { id } });
+    await audit(req, 'domain.removed', { targetType: 'domain', targetId: id, meta: { hostname: domain.hostname } });
     return reply.status(204).send();
   });
 };

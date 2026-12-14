@@ -56,11 +56,12 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
 
   async function loadAuthorizedForm(req: FastifyRequest) {
     const { key } = keyParam.parse(req.params);
-    const form = await prisma.form.findUnique({ where: { publicKey: key }, include: { _count: { select: { submissions: true } } } });
-    if (!form || !form.isActive) throw new HttpError(404, 'This form is not available');
+    const form = await prisma.form.findUnique({ where: { publicKey: key }, include: { _count: { select: { submissions: true } }, org: { select: { status: true } } } });
+    // A suspended company's forms stop working everywhere.
+    if (!form || !form.isActive || form.org.status !== 'active') throw new HttpError(404, 'This form is not available');
 
     let domains = await prisma.domain.findMany({
-      where: { userId: form.userId, verifiedAt: { not: null } },
+      where: { orgId: form.orgId, verifiedAt: { not: null } },
       select: { hostname: true, includeSubdomains: true },
     });
     // Per-form restriction: if the owner picked specific domains, only those count.

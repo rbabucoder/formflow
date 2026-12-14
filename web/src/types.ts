@@ -41,6 +41,175 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  isPlatformAdmin: boolean;
+  emailVerified: boolean;
+}
+
+export type Permission =
+  | 'forms.view'
+  | 'forms.manage'
+  | 'forms.delete'
+  | 'responses.view'
+  | 'responses.export'
+  | 'responses.delete'
+  | 'domains.view'
+  | 'domains.manage'
+  | 'webhooks.view'
+  | 'webhooks.manage'
+  | 'team.view'
+  | 'team.manage'
+  | 'roles.manage'
+  | 'company.manage'
+  | 'audit.view';
+
+export interface PermissionInfo {
+  group: string;
+  label: string;
+  description: string;
+}
+
+export interface CompanyRef {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/** The signed-in user, the company they're working in and what their role allows there. */
+export interface Me {
+  user: User;
+  org: CompanyRef | null;
+  role: { id: string; name: string; isOwner: boolean } | null;
+  permissions: Permission[];
+  suspendedOrg: string | null;
+  companies: (CompanyRef & { role: string; suspended: boolean })[];
+}
+
+export interface AuthConfig {
+  signupEnabled: boolean;
+  passwordMin: number;
+  permissions: Record<Permission, PermissionInfo>;
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  isOwner: boolean;
+  permissions: Permission[];
+  memberCount: number;
+  inviteCount: number;
+  createdAt: string;
+}
+
+export interface Member {
+  id: string;
+  joinedAt: string;
+  isYou: boolean;
+  user: { id: string; name: string; email: string; disabled: boolean; lastLoginAt: string | null; emailVerified: boolean };
+  role: { id: string; name: string; isOwner: boolean };
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  role: { id: string; name: string };
+  expiresAt: string;
+  createdAt: string;
+  expired: boolean;
+  /** Only when the server can't send email: the link to share by hand. */
+  inviteUrl?: string;
+  emailSent?: boolean;
+}
+
+export interface InvitePreview {
+  email: string;
+  company: string;
+  role: string;
+  invitedBy: string | null;
+  expiresAt: string;
+  accountExists: boolean;
+  signedInAs: string | null;
+}
+
+export interface CompanyInfo extends CompanyRef {
+  createdAt: string;
+  memberCount: number;
+  formCount: number;
+}
+
+export interface AuditEntry {
+  id: string;
+  orgId?: string | null;
+  action: string;
+  actorEmail: string;
+  targetType: string | null;
+  targetId: string | null;
+  meta: Record<string, unknown>;
+  ip: string | null;
+  createdAt: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AdminStats {
+  companies: number;
+  suspended: number;
+  users: number;
+  forms: number;
+  responses30d: number;
+}
+
+export interface AdminCompany {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  owners: string[];
+  memberCount: number;
+  pendingInvites: number;
+  formCount: number;
+  responseCount: number;
+}
+
+export interface AdminCompanyDetail {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  formCount: number;
+  domainCount: number;
+  roleCount: number;
+  members: { id: string; user: { id: string; name: string; email: string; disabled: boolean; lastLoginAt: string | null }; role: string; isOwner: boolean; joinedAt: string }[];
+  invites: { id: string; email: string; role: string; expiresAt: string; expired: boolean }[];
+}
+
+export interface AdminUser {
+  id: string;
+  name: string;
+  email: string;
+  status: 'active' | 'disabled';
+  isPlatformAdmin: boolean;
+  emailVerified: boolean;
+  locked: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  companies: { id: string; name: string; role: string }[];
 }
 
 export interface Form {

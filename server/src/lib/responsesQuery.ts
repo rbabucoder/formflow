@@ -54,12 +54,12 @@ export const responsesQuerySchema = z
   });
 export type ResponsesQuery = z.infer<typeof responsesQuerySchema>;
 
-function buildWhere(userId: string, q: ResponsesQuery, ids?: string[]): Prisma.SubmissionWhereInput {
+function buildWhere(orgId: string, q: ResponsesQuery, ids?: string[]): Prisma.SubmissionWhereInput {
   const createdAt: Prisma.DateTimeFilter = {};
   if (q.from) createdAt.gte = new Date(q.from);
   if (q.to) createdAt.lte = new Date(q.to);
   return {
-    form: { userId }, // ownership: users only ever see their own forms' responses
+    form: { orgId }, // tenant isolation: only the active company's responses
     ...(q.formId ? { formId: q.formId } : {}),
     ...(q.from || q.to ? { createdAt } : {}),
     ...(q.source ? { source: q.source } : {}),
@@ -151,10 +151,10 @@ export interface ResponseItem {
  * Filters/sorts on values inside a form's JSON data need the rows in memory: those scan up to SCAN_LIMIT
  * rows of the already-narrowed result and report `truncated` if there were more.
  */
-export async function runResponsesQuery(userId: string, q: ResponsesQuery, opts: { all?: boolean; ids?: string[] } = {}) {
+export async function runResponsesQuery(orgId: string, q: ResponsesQuery, opts: { all?: boolean; ids?: string[] } = {}) {
   let fields: FormField[] | null = null;
   if (q.formId) {
-    const form = await prisma.form.findFirst({ where: { id: q.formId, userId }, select: { fields: true } });
+    const form = await prisma.form.findFirst({ where: { id: q.formId, orgId }, select: { fields: true } });
     if (!form) throw notFound('Form');
     fields = JSON.parse(form.fields) as FormField[];
   }
@@ -165,7 +165,7 @@ export async function runResponsesQuery(userId: string, q: ResponsesQuery, opts:
   for (const [id] of filterEntries) if (!fields!.some((f) => f.id === id)) throw new HttpError(400, `Unknown field "${id}"`);
   if (fieldSort && !fields!.some((f) => f.id === fieldSort)) throw new HttpError(400, `Unknown field "${fieldSort}"`);
 
-  const where = buildWhere(userId, q, opts.ids);
+  const where = buildWhere(orgId, q, opts.ids);
   const inMemory = filterEntries.length > 0 || fieldSort !== null;
   const select = { form: { select: { name: true } } } as const;
 

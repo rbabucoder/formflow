@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../api';
+import { useAuth } from '../auth';
 import type { Availability, Form } from '../types';
 
 const AVAILABILITY: Record<Availability, { label: string; cls: string }> = {
@@ -23,6 +24,8 @@ export function FormsPage() {
   const [forms, setForms] = useState<Form[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const { can } = useAuth();
+  const canEdit = can('forms.manage');
 
   useEffect(() => {
     api
@@ -63,9 +66,11 @@ export function FormsPage() {
           <h1>Forms</h1>
           <p className="muted">Create a form, then embed it on your website with one snippet.</p>
         </div>
-        <button className="btn btn-primary" onClick={createForm} disabled={busy}>
-          {busy ? 'Working…' : '+ New form'}
-        </button>
+        {canEdit && (
+          <button className="btn btn-primary" onClick={createForm} disabled={busy}>
+            {busy ? 'Working…' : '+ New form'}
+          </button>
+        )}
       </header>
 
       {error && <div className="alert alert-error">{error}</div>}
@@ -96,9 +101,13 @@ export function FormsPage() {
         <div className="empty">
           <h3>No forms yet</h3>
           <p className="muted">Start with a ready-made enquiry form (name, email, mobile) and customize it.</p>
-          <button className="btn btn-primary" onClick={createForm} disabled={busy}>
-            Create your first form
-          </button>
+          {canEdit ? (
+            <button className="btn btn-primary" onClick={createForm} disabled={busy}>
+              Create your first form
+            </button>
+          ) : (
+            <p className="muted small">Ask someone who can edit forms to create one.</p>
+          )}
         </div>
       )}
 
@@ -138,14 +147,18 @@ export function FormsPage() {
                   <td className="num">{conversion(f)}</td>
                   <td className="actions">
                     <Link className="btn btn-secondary btn-sm" to={`/forms/${f.id}`}>
-                      Edit
+                      {canEdit ? 'Edit' : 'View'}
                     </Link>
-                    <Link className="btn btn-secondary btn-sm" to={`/responses?form=${f.id}`}>
-                      Responses
-                    </Link>
-                    <button className="btn btn-ghost btn-sm" onClick={() => duplicate(f.id)} disabled={busy} title="Duplicate">
-                      Duplicate
-                    </button>
+                    {can('responses.view') && (
+                      <Link className="btn btn-secondary btn-sm" to={`/responses?form=${f.id}`}>
+                        Responses
+                      </Link>
+                    )}
+                    {canEdit && (
+                      <button className="btn btn-ghost btn-sm" onClick={() => duplicate(f.id)} disabled={busy} title="Duplicate">
+                        Duplicate
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

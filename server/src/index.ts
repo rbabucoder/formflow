@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { config } from './config.js';
+import { startCleanupJob } from './lib/cleanup.js';
 import { startReverifyJob } from './lib/reverify.js';
 import { startWebhookWorker } from './lib/webhooks.js';
 
@@ -14,12 +15,14 @@ try {
 
 const stopReverify = startReverifyJob(app.log);
 const stopWebhooks = startWebhookWorker(app.log);
+const stopCleanup = startCleanupJob(app.log);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     app.log.info(`${signal} received, shutting down`);
     stopReverify();
     stopWebhooks();
+    stopCleanup();
     await app.close();
     process.exit(0);
   });

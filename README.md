@@ -1,8 +1,8 @@
 # FormFlow (prototype)
 
-Form builder with an embeddable widget and domain verification, similar in spirit to admission-CRM form tools.
+Multi-tenant form builder with an embeddable widget and domain verification, similar in spirit to admission-CRM form tools. A platform admin creates customer companies; each company has its own forms, leads, team and company-defined roles.
 
-1. Sign up and create a form (field types: text, email, phone, number, date, dropdown, single and multiple choice).
+1. Sign in (or create a company) and create a form (field types: text, email, phone, number, date, dropdown, single and multiple choice).
 2. Add your website's domain and verify it with a DNS TXT record.
 3. Paste the embed snippet on your site. Submissions show up in the dashboard and can be exported as CSV.
 
@@ -20,6 +20,12 @@ npm run dev                          # API on :4000, dashboard on :5173
 ```
 
 Open http://localhost:5173. In development, forms load on `localhost` without domain verification.
+
+Demo account: `demo@formflow.test` / `demo12345` (owner of a demo company and platform admin). On a new database, create the first platform admin with:
+
+```bash
+npm run admin:create -w server -- you@example.com "Your Name"   # prints a one-time link to set the password
+```
 
 Other commands: `npm test` (API integration tests), `npm run typecheck`, `npm run build`, `npm start` (serves API and built dashboard from one port).
 
@@ -55,6 +61,16 @@ server/
 web/src/                   dashboard (pages/, components/)
 ```
 
+## Companies, team and roles
+
+- **Three levels.** *Platform admin* (the operator) creates companies, invites their owners, suspends or deletes companies and disables accounts, but has no access to a company's forms or leads. *Companies* (tenants) are fully isolated from each other. *Members* get what their role allows, and one person can belong to several companies and switch between them.
+- **Company-defined roles.** Every company starts with Owner, Admin, Editor and Viewer, and can create its own (e.g. Counsellor) from 15 permissions: forms (view, edit, delete), responses (view, export, delete), domains, webhooks, team, roles, company settings and activity log. Managing something implies viewing it.
+- **Enforced on the server**, on every route. The dashboard only hides what you can't use. A role can only grant permissions it has itself, only owners can touch the Owner role, and a company always keeps at least one owner.
+- **Invitations** by email, valid 7 days, single use, stored hashed. An existing account must sign in to accept, so a link alone never takes over an account. Without SMTP the link is shown to the admin to share.
+- **Activity log** per company (forms, exports, deletions, members, roles, invitations, domains, webhooks) and a platform log (sign-ins, lockouts, admin actions).
+- **Sign-in security:** password reset by email (1-hour single-use link, signs out everywhere), email verification, 10+ character passwords checked against common passwords and your email/name, lockout after 5 wrong passwords, idle and absolute session expiry, list and sign out your devices.
+- **Self sign-up** creates a new company. It is on in development and off in production unless `ALLOW_SIGNUP=true`.
+
 ## How domain verification works
 
 - **Three ways to prove ownership** (any one is enough):
@@ -63,7 +79,7 @@ web/src/                   dashboard (pages/, components/)
   - file `https://example.com/.well-known/formflow-verify.txt` containing `formflow-verify=<token>`
 - **Include subdomains** is a per-domain setting. When it's on, `www.` and `apply.` are covered as well.
 - **Re-verification:** verified domains are re-checked every 6 hours (`REVERIFY_INTERVAL_MINUTES`). A failed check marks the domain *At risk*. After 3 failures in a row it is *Revoked* and forms stop loading there.
-- **Per-form allowed domains:** a form can be limited to specific domains. If none are picked, it runs on all of the owner's verified domains.
+- **Per-form allowed domains:** a form can be limited to specific domains. If none are picked, it runs on all of the company's verified domains.
 - On every widget request, the server checks the browser's `Origin` header against the allowed verified domains. Other sites get a 403 and nothing is stored.
 
 ## Validation
@@ -109,7 +125,7 @@ One place for responses from every form. All state lives in the URL, so a filter
 - **Columns:** show or hide field columns, remembered per form in the browser.
 - **Export:** CSV (Excel-safe: UTF-8 BOM, formula-injection escaped) or JSON, for all matching rows or only selected rows, optionally only the visible columns. Your current filters and sort order apply.
 - **Bulk actions:** select rows (up to 500) → export or delete. Click a row to open a detail panel with every answer and the lead source.
-- **API:** `POST /api/responses/query`, `GET /api/responses/facets`, `POST /api/responses/export`, `POST /api/responses/bulk-delete`. Every query is scoped to the signed-in user's forms.
+- **API:** `POST /api/responses/query`, `GET /api/responses/facets`, `POST /api/responses/export`, `POST /api/responses/bulk-delete`. Every query is scoped to the active company's forms.
 - **Scale:** filters on indexed columns (date, source, campaign, website) are paginated in the database. Field-level filters and sorts scan up to the newest 50,000 matching rows, and the page warns you when that limit is hit.
 
 ## Anti-spam
@@ -126,9 +142,11 @@ Views and conversion % per form, duplicate form, and search/delete responses.
 ## Security measures in place
 
 - Passwords hashed with scrypt; login takes the same time whether or not the email exists.
-- Sessions are random tokens in `HttpOnly`, `SameSite=Lax` cookies (`Secure` in production). Only a SHA-256 of the token is stored.
+- Sessions are random tokens in `HttpOnly`, `SameSite=Lax` cookies (`Secure` and `__Host-` prefixed in production). Only a SHA-256 of the token is stored. A new token is issued at every sign-in; sessions expire when idle and are all ended on password change or reset.
+- CSRF: dashboard API requests that change data must come from the dashboard's own origin.
+- Accounts lock after repeated wrong passwords; reset, verification and invite tokens are single-use and stored hashed.
 - Every input is validated with Zod. Submissions are validated server-side against the form's own fields, and unknown keys are rejected.
-- Rate limits: 300/min global, 10/min on login/register/verify, 20/min on submissions per IP.
+- Rate limits: 300/min global, 10/min on login/register/verify/reset, 5 per 15 min on password-reset emails, 20/min on submissions per IP.
 - Honeypot field for bots, Helmet security headers, request body size limits.
 - Widget never uses `innerHTML` with user data (XSS-safe) and never sends cookies.
 - CSV export neutralizes spreadsheet formula injection.
@@ -138,7 +156,7 @@ Views and conversion % per form, duplicate form, and search/delete responses.
   - the IP is checked inside the socket's own DNS lookup, so DNS rebinding can't swap one in later
   - timeouts and response size caps
   - redirects are followed only between `example.com` and `www.example.com`
-- Ownership is checked on every form, domain and submission query.
+- Tenant isolation: every form, domain, response and webhook query is scoped to the active company, and each route checks the role's permission.
 
 ## Known limits / next steps for production
 
@@ -146,5 +164,6 @@ Views and conversion % per form, duplicate form, and search/delete responses.
 - Move to PostgreSQL and a Redis-backed rate limiter when running more than one server instance.
 - Webhook deliveries are a durable queue in the database, polled by the server. Domain re-verification still runs on a timer in the server process. At high volume, move both to a dedicated job queue (BullMQ, SQS).
 - Views count each widget load and can be inflated by bots. Deduplicate per visitor if the numbers matter.
-- Add email verification, password reset, teams/roles, ready-made CRM integrations, file uploads, and form analytics.
+- Set `SMTP_URL` in production: invitations, password resets and verification links are emailed.
+- Next: two-factor authentication, single sign-on, roles limited to specific forms or campuses, ready-made CRM integrations, file uploads, form analytics.
 - The `npm audit` warnings left are inside the `prisma` CLI (a dev tool). The runtime dependencies are clean.

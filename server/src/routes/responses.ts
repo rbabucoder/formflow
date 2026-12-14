@@ -1,7 +1,7 @@
 import type { Submission } from '@prisma/client';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { requireAuth } from '../auth.js';
+import { audit, can, orgIdOf, requireAuth } from '../auth.js';
 import { prisma } from '../db.js';
 import { safeFileName, toCsv } from '../lib/csv.js';
 import { notFound } from '../lib/errors.js';
@@ -32,16 +32,17 @@ const fmtValue = (v: unknown) => (v == null ? '' : Array.isArray(v) ? v.join('; 
 export const responseRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', requireAuth);
 
-  app.post('/query', async (req) => {
+  app.post('/query', { preHandler: can('responses.view') }, async (req) => {
     const q = responsesQuerySchema.parse(req.body ?? {});
-    const res = await runResponsesQuery(req.user!.id, q);
+    const res = await runResponsesQuery(orgIdOf(req), q);
     return { ...res, page: q.page, pageSize: q.pageSize };
   });
 
-  app.get('/facets', async (req) => {
+  app.get('/facets', { preHandler: can('responses.view') }, async (req) => {
     const { formId } = z.object({ formId: z.string().max(64).optional() }).parse(req.query);
-    if (formId && !(await prisma.form.findFirst({ where: { id: formId, userId: req.user!.id }, select: { id: true } }))) throw notFound('Form');
-    const where = { form: { userId: req.user!.id }, ...(formId ? { formId } : {}) };
+    const orgId = orgIdOf(req);
+    if (formId && !(await prisma.form.findFirst({ where: { id: formId, orgId }, select: { id: true } }))) throw notFound('Form');
+    const where = { form: { orgId }, ...(formId ? { formId } : {}) };
     const distinct = async (col: 'source' | 'utmCampaign' | 'originHost') => {
       const rows = (await prisma.submission.groupBy({
         by: [col],
@@ -57,21 +58,21 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
     return { sources, campaigns, websites };
   });
 
-  app.post('/export', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post('/export', { preHandler: can('responses.export'), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const body = exportSchema.parse(req.body ?? {});
-    const userId = req.user!.id;
-    const { items, fields, truncated } = await runResponsesQuery(userId, body.query, { all: true, ids: body.ids });
+    const orgId = orgIdOf(req);
+    const { items, fields, truncated } = await runResponsesQuery(orgId, body.query, { all: true, ids: body.ids });
 
     // Column set: one form → its fields; all forms → union of every involved form's fields (by id, first label wins).
     let cols: FormField[];
     let formName = 'all-forms';
     if (fields) {
       cols = fields;
-      const f = await prisma.form.findFirst({ where: { id: body.query.formId!, userId }, select: { name: true } });
+      const f = await prisma.form.findFirst({ where: { id: body.query.formId!, orgId }, select: { name: true } });
       formName = f?.name ?? 'form';
     } else {
       const formIds = [...new Set(items.map((i) => i.formId))];
-      const forms = await prisma.form.findMany({ where: { id: { in: formIds }, userId }, select: { fields: true } });
+      const forms = await prisma.form.findMany({ where: { id: { in: formIds }, orgId }, select: { fields: true } });
       const seen = new Map<string, FormField>();
       for (const f of forms) for (const fld of JSON.parse(f.fields) as FormField[]) if (!seen.has(fld.id)) seen.set(fld.id, fld);
       cols = [...seen.values()];
@@ -81,6 +82,7 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
       cols = body.columns.map((id) => byId.get(id)).filter((c): c is FormField => !!c);
     }
 
+    await audit(req, 'responses.exported', { meta: { form: fields ? formName : 'All forms', rows: items.length, format: body.format } });
     const stamp = new Date().toISOString().slice(0, 10);
     const base = `${safeFileName(formName, 'responses')}-${stamp}`;
     if (truncated) reply.header('X-Export-Truncated', 'true');
@@ -121,18 +123,19 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
       .send(toCsv([header, ...rows]));
   });
 
-  app.post('/bulk-delete', async (req) => {
+  app.post('/bulk-delete', { preHandler: can('responses.delete') }, async (req) => {
     const { ids } = z.object({ ids: idList }).strict().parse(req.body ?? {});
-    const subs = await prisma.submission.findMany({ where: { id: { in: ids }, form: { userId: req.user!.id } }, include: { form: { select: { id: true, name: true } } } });
+    const subs = await prisma.submission.findMany({ where: { id: { in: ids }, form: { orgId: orgIdOf(req) } }, include: { form: { select: { id: true, name: true } } } });
     await notifyByForm(subs, (form, list) => enqueueSubmissionEvent('submission.deleted', form, list));
     const { count } = await prisma.submission.deleteMany({ where: { id: { in: subs.map((s) => s.id) } } });
+    await audit(req, 'responses.deleted', { meta: { count } });
     return { deleted: count };
   });
 
   /** Sends selected responses to the form's active webhooks again (submission.created). */
-  app.post('/resend-webhook', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+  app.post('/resend-webhook', { preHandler: can('responses.view', 'webhooks.manage'), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
     const { ids } = z.object({ ids: idList }).strict().parse(req.body ?? {});
-    const subs = await prisma.submission.findMany({ where: { id: { in: ids }, form: { userId: req.user!.id } }, include: { form: { select: { id: true, name: true } } } });
+    const subs = await prisma.submission.findMany({ where: { id: { in: ids }, form: { orgId: orgIdOf(req) } }, include: { form: { select: { id: true, name: true } } } });
     let queued = 0;
     await notifyByForm(subs, async (form, list) => {
       queued += await enqueueSubmissionEvent('submission.created', form, list, { manual: true });

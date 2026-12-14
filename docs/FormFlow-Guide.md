@@ -4,6 +4,8 @@
 
 FormFlow is a form builder for admission enquiries and lead capture, similar in spirit to admission-CRM form tools. You build a form in the dashboard, verify the website it will run on, and paste a two-line snippet on that site. Every response lands in the dashboard, where you can filter, sort, export and forward it to other systems through webhooks.
 
+It is multi-tenant: as the platform operator you create a company for each customer, and each company manages its own team and decides its own roles.
+
 This guide covers everything that has been built so far, with step-by-step instructions for each part.
 
 ---
@@ -20,7 +22,10 @@ This guide covers everything that has been built so far, with step-by-step instr
 | **Responses page** | All forms in one place, filters, field filters, sorting, pagination, CSV/JSON export, bulk actions |
 | **Webhooks** | Up to 5 per form, JSON or form data, custom headers, field mapping, signed requests, durable retries, delivery log |
 | **Anti-spam** | Origin check, signed form token, too-fast filter, honeypot, rate limits |
-| **Security** | scrypt passwords, HttpOnly sessions, SSRF protection, XSS-safe widget, CSV-injection safe export |
+| **Multi-tenant companies** | Platform admin creates customer companies; each company's data is fully isolated |
+| **Team and roles** | Invitations, company-defined roles from 15 permissions, no privilege escalation, activity log |
+| **Sign-in security** | Password reset, email verification, lockout after wrong passwords, session list and sign-out everywhere |
+| **Security** | scrypt passwords, HttpOnly sessions, CSRF origin check, SSRF protection, XSS-safe widget, CSV-injection safe export |
 
 ---
 
@@ -55,13 +60,16 @@ npm run dev
 - Dashboard: **http://localhost:5173**
 - API and widget script: **http://localhost:4000**
 
-**Step 5.** Open the dashboard and sign up. The local demo database also has a demo account: `demo@formflow.test` / `demo12345`.
+**Step 5.** Open the dashboard and sign up (this creates your own company, with you as Owner). The local demo database also has a demo account, which is also a platform admin: `demo@formflow.test` / `demo12345`.
+
+On a fresh database, create the first platform admin with `npm run admin:create -w server -- you@example.com "Your Name"` (see section 3).
 
 **Other commands**
 
 | Command | What it does |
 |---|---|
-| `npm test` | Runs the 63 API integration tests (uses a separate `test.db`) |
+| `npm test` | Runs the 88 API integration tests (uses a separate `test.db`) |
+| `npm run admin:create -w server -- <email> [name]` | Creates or promotes a platform admin |
 | `npm run typecheck` | Type-checks server and dashboard |
 | `npm run build` | Builds the dashboard and compiles the server |
 | `npm start` | Serves the API and the built dashboard from one port (production style) |
@@ -70,7 +78,112 @@ npm run dev
 
 ---
 
-## 3. From zero to your first lead
+## 3. Companies, team and roles (multi-tenant)
+
+FormFlow is multi-tenant. Three levels:
+
+| Level | Who | What they can do |
+|---|---|---|
+| **Platform admin** | You (the FormFlow operator) | Create customer companies, invite each company's owner, suspend or delete companies, disable accounts, send password resets. Platform admins do **not** see a company's forms or leads. |
+| **Company (tenant)** | Each customer, e.g. a school or university | Has its own forms, responses, domains, webhooks, team and roles. One company can never see another company's data. |
+| **Member** | People inside a company | Can do exactly what their **role** allows. One person can belong to several companies and switch between them. |
+
+### Step 1: Create the first platform admin
+
+Run this once on the server (it never prints or asks for a password):
+
+```bash
+npm run admin:create -w server -- you@yourcompany.com "Your Name"
+```
+
+- **New email:** the account is created and the command prints a one-time link (valid 1 hour) to set the password.
+- **Existing account:** it is promoted to platform admin and keeps its password.
+
+In the local demo database, `demo@formflow.test` is already a platform admin.
+
+### Step 2: Create a customer company
+
+Sidebar → **Platform admin** → **+ New company**. Enter the company name and the owner's email.
+
+![Platform admin: companies](images/23-platform-admin.png)
+
+- The company starts with four roles: **Owner**, **Admin**, **Editor**, **Viewer**.
+- The owner gets an invitation email, opens the link and sets their own password.
+- Without `SMTP_URL`, the invitation link is shown on screen so you can send it yourself.
+
+Click a company to see its members and pending invitations, re-invite an owner, **suspend** it (members are locked out and its forms stop accepting responses) or **delete** it permanently (you must type the company name).
+
+![Company details](images/24-admin-company.png)
+
+> **Self sign-up.** In development anyone can create a company on the sign-up page. In production that is off by default (`ALLOW_SIGNUP`), so only platform admins create companies.
+
+### Step 3: The company owner invites their team
+
+Sidebar → **Team** → enter one or more emails, pick a role → **Send invite**.
+
+![Team page](images/18-team.png)
+
+- The person opens the link, enters their name and a password, and joins. An email address that already has an account must sign in first, so an invite link alone can never take over an account.
+- Invitations expire after 7 days (`INVITE_TTL_DAYS`). **Resend** or **Renew** creates a new link; **Cancel** revokes it.
+- Change someone's role with the dropdown, or **Remove** them. Their access ends on their next click.
+
+![Accepting an invitation](images/21-invite.png)
+
+### Step 4: The company creates its own roles
+
+Sidebar → **Roles**. Each company decides its own roles, such as *Counsellor*, *Campus admin* or *Marketing*.
+
+![Roles](images/19-roles.png)
+
+Click **+ New role** (or **Edit** / **Duplicate**), name it and tick permissions:
+
+| Group | Permissions |
+|---|---|
+| Forms | View forms · Create and edit forms · Delete forms |
+| Responses | View responses · Export responses · Delete responses |
+| Domains | View domains · Manage domains |
+| Webhooks | View webhooks · Manage webhooks |
+| Team | View team · Manage team (invite, remove, change roles) · Manage roles |
+| Company | Company settings · View activity log |
+
+![Role editor](images/20-role-editor.png)
+
+Rules the server enforces on every request (the dashboard just hides what you can't use):
+
+- **Managing implies viewing.** Ticking *Export responses* also gives *View responses* and *View forms*.
+- **No privilege escalation.** You can only grant permissions you have yourself. You can't change the role of, or remove, someone whose role has permissions you lack. Only owners can make someone an owner.
+- **Owner is fixed.** It always has every permission and can't be edited or deleted.
+- **A company always has an owner.** The last owner can't leave, be removed or be demoted.
+- A role in use can't be deleted; move its members to another role first.
+- Editing a role takes effect immediately for everyone who has it.
+- People who can only *view* webhooks see the signing secret and custom header values masked.
+
+Someone with a read-only role sees forms with every control disabled and a **View only** badge:
+
+![View-only form editor](images/22-view-only.png)
+
+### Step 5: Activity log
+
+Sidebar → **Activity log** (needs *View activity log*). Every change is recorded with who did it, when and from which IP: forms created, edited, published or deleted, exports, deleted responses, members joining or leaving, role changes, invitations, domains and webhooks. Filter by person or by area. Entries are kept for a year (`AUDIT_LOG_DAYS`). Platform admins have their own log under **Platform admin → Activity**, including sign-ins and lockouts.
+
+### Your account and sign-in security
+
+Click your name at the bottom of the sidebar.
+
+![Your account](images/25-account.png)
+
+- **Profile:** change your name.
+- **Change password:** needs the current password; every other device is signed out and you get an email.
+- **Where you're signed in:** each device with its IP and last activity. Sign out one device, or all others.
+- **Forgot password** (sign-in page): emails a single-use link valid for 1 hour. Resetting signs out every session and unlocks a locked account. The answer is the same whether or not the email exists.
+- **Email verification:** self sign-up sends a confirmation link; a banner reminds you until it's confirmed. Invited users are verified by accepting the invitation.
+- **Password rules:** at least 10 characters, not a commonly used password, and not containing your email or name.
+- **Lockout:** 5 wrong passwords in a row lock the account for 15 minutes and send you an email (`LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCK_MINUTES`).
+- **Sessions** end after 7 days, or after 72 hours without activity (`SESSION_TTL_DAYS`, `SESSION_IDLE_HOURS`). A disabled account is signed out everywhere at once.
+
+---
+
+## 4. From zero to your first lead
 
 ### Step 1: Create a form
 
@@ -107,7 +220,7 @@ Scroll down in the form editor:
 - **Schedule & limits:** opens at / closes at, maximum number of responses, and the message shown when the form is closed.
 - **Duplicate prevention:** choose email, phone or short-text fields that must be unique per form.
 - **Email alerts:** up to 5 addresses get an email for every new response.
-- **Webhooks:** send responses to other systems (see section 6).
+- **Webhooks:** send responses to other systems (see section 7).
 
 ![Schedule, duplicate prevention and email alerts](images/03-lead-settings.png)
 
@@ -169,7 +282,7 @@ When duplicate prevention is on, a repeat entry is rejected with a message on ea
 
 ---
 
-## 4. Lead management
+## 5. Lead management
 
 ### Lead source (UTM tracking)
 
@@ -198,7 +311,7 @@ The widget records `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `u
 
 ---
 
-## 5. Responses page
+## 6. Responses page
 
 Sidebar → **Responses** shows responses from every form in one place. Everything you choose is kept in the page URL, so you can bookmark or share a filtered view, and the browser's back button works.
 
@@ -249,7 +362,7 @@ Click **Export** → **CSV** (Excel, Google Sheets) or **JSON** (developers, imp
 
 ---
 
-## 6. Webhooks
+## 7. Webhooks
 
 Webhooks send each response to another system automatically: your CRM, a Google Sheet (through Apps Script), Zapier or Make, or your own server.
 
@@ -364,7 +477,7 @@ Delivery logs are kept for 30 days (`WEBHOOK_LOG_DAYS`).
 
 ---
 
-## 7. Anti-spam and security
+## 8. Anti-spam and security
 
 ### Anti-spam
 
@@ -384,11 +497,15 @@ Delivery logs are kept for 30 days (`WEBHOOK_LOG_DAYS`).
 - The widget never inserts user data as HTML (XSS-safe) and never sends cookies.
 - **SSRF protection** for every request the server makes (webhooks, domain verification): https only in production, no passwords in URLs, every resolved IP must be public (blocks localhost, private networks, cloud metadata), checked during the connection itself so DNS rebinding can't bypass it, plus timeouts and size limits.
 - Webhook custom headers cannot override protected headers or contain line breaks.
-- Every form, domain, response, webhook and delivery query checks that it belongs to the signed-in user.
+- **Tenant isolation:** every form, domain, response, webhook and delivery query is scoped to the active company, and every route checks the role's permission on the server.
+- **CSRF:** besides `SameSite=Lax` cookies, dashboard API requests that change data must come from the dashboard's own origin.
+- **Sessions:** a new token on every sign-in, `__Host-` cookie prefix in production, idle and absolute expiry, all sessions ended on password change or reset.
+- **Accounts:** lockout after repeated wrong passwords, common-password list, single-use hashed reset and invite tokens, and the same answer for known and unknown emails.
+- Every sensitive change is written to the activity log.
 
 ---
 
-## 8. Configuration reference (`server/.env`)
+## 9. Configuration reference (`server/.env`)
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -398,11 +515,16 @@ Delivery logs are kept for 30 days (`WEBHOOK_LOG_DAYS`).
 | `PUBLIC_URL` | http://localhost:4000 | Address of the widget script, used in embed codes |
 | `ALLOW_LOCALHOST_ORIGINS` | true | Let forms load on localhost without verification. **Never in production** |
 | `TRUST_PROXY` | false | Set `true` behind a reverse proxy so client IPs are correct |
-| `SESSION_TTL_DAYS` | 7 | How long a login lasts |
+| `SESSION_TTL_DAYS` | 7 | Maximum length of a session |
+| `SESSION_IDLE_HOURS` | 72 | Sign out after this long without activity (0 = off) |
+| `ALLOW_SIGNUP` | on in dev, off in production | Let anyone create a company from the sign-up page |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_LOCK_MINUTES` | 5 / 15 | Lock an account after this many wrong passwords, for this long |
+| `INVITE_TTL_DAYS` | 7 | How long team invitations stay valid |
+| `AUDIT_LOG_DAYS` | 365 | Days to keep the activity log |
 | `REVERIFY_INTERVAL_MINUTES` | 360 | How often verified domains are re-checked (0 = off) |
 | `APP_SECRET` | random (dev) | Signs form tokens. **Required in production**, at least 32 characters |
 | `FORM_MIN_FILL_SECONDS` | 2 | Faster submissions are treated as bots |
-| `SMTP_URL` / `MAIL_FROM` | not set | Email sending. Unset = emails printed in the console |
+| `SMTP_URL` / `MAIL_FROM` | not set | Email sending (invitations, password resets, lead alerts). Unset = emails printed in the console and invite links shown on screen. **Set it in production** |
 | `DASHBOARD_URL` | localhost:5173 | Link used in emails (defaults to `PUBLIC_URL` in production) |
 | `DEV_ALLOW_PRIVATE_FETCH` | false | Dev only: allow webhooks to localhost. Ignored in production |
 | `WEBHOOK_LOG_DAYS` | 30 | Days to keep webhook delivery logs |
@@ -415,14 +537,33 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ---
 
-## 9. API reference
+## 10. API reference
 
-All dashboard endpoints need the login cookie. The public endpoints are used by the widget.
+All dashboard endpoints need the login cookie and work inside the active company; each needs the matching role permission. The public endpoints are used by the widget.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/auth/register`, `/login`, `/logout` | Account and session |
-| GET | `/api/auth/me` | Current user |
+| POST | `/api/auth/register`, `/login`, `/logout` | Create a company account, sign in, sign out |
+| GET | `/api/auth/me` | Current user, active company, role and permissions |
+| GET | `/api/auth/config` | Whether sign-up is open, and the permission list |
+| POST | `/api/auth/switch-company` | Work in another company you belong to |
+| POST | `/api/auth/forgot-password`, `/reset-password` | Password reset by email |
+| POST | `/api/auth/verify-email`, `/resend-verification` | Email confirmation |
+| PATCH / POST | `/api/auth/profile`, `/change-password` | Own account |
+| GET / DELETE / POST | `/api/auth/sessions`, `/sessions/:id`, `/sessions/revoke-others` | Signed-in devices |
+| GET / POST | `/api/auth/invites/:token`, `/invites/:token/accept` | Open and accept an invitation |
+| GET / PATCH | `/api/company` | Company details / rename |
+| POST | `/api/company/leave` | Leave the company |
+| GET / PATCH / DELETE | `/api/company/members`, `/members/:id` | Team members, change role, remove |
+| GET / POST / DELETE | `/api/company/invites`, `/invites/:id`, `/invites/:id/resend` | Invitations |
+| GET / POST / PUT / DELETE | `/api/company/roles`, `/roles/:id` | Company-defined roles |
+| GET | `/api/company/audit` | Activity log |
+| GET | `/api/admin/stats` | Platform admin: totals |
+| GET / POST / PATCH / DELETE | `/api/admin/companies`, `/companies/:id` | Platform admin: companies |
+| POST | `/api/admin/companies/:id/invite-owner` | Platform admin: invite an owner |
+| GET / PATCH | `/api/admin/users`, `/users/:id` | Platform admin: users (disable, admin rights) |
+| POST | `/api/admin/users/:id/unlock`, `/send-reset` | Platform admin: unlock, send reset email |
+| GET | `/api/admin/audit` | Platform admin: activity log |
 | GET / POST | `/api/forms` | List / create forms |
 | GET / PUT / DELETE | `/api/forms/:id` | Read / update / delete a form |
 | POST | `/api/forms/:id/duplicate` | Copy a form (starts paused) |
@@ -450,7 +591,7 @@ All dashboard endpoints need the login cookie. The public endpoints are used by 
 
 ---
 
-## 10. Project structure and technology
+## 11. Project structure and technology
 
 | Part | Technology |
 |---|---|
@@ -458,24 +599,27 @@ All dashboard endpoints need the login cookie. The public endpoints are used by 
 | Database | Prisma 6 with SQLite (PostgreSQL-ready) |
 | Dashboard | React 19, Vite 6, React Router 7 |
 | Widget | Plain JavaScript, no dependencies, Shadow DOM |
-| Tests | Node's built-in test runner, 63 integration tests |
+| Tests | Node's built-in test runner, 88 integration tests |
 
 ```
 server/
-  prisma/schema.prisma      data model (users, forms, domains, submissions, webhooks, deliveries)
+  prisma/schema.prisma      data model (companies, users, roles, members, invites, forms, domains, submissions, webhooks, audit log)
   public/widget.js          embeddable widget
-  src/routes/               auth, forms, domains, public, responses, webhooks
+  src/routes/               auth, company (team, roles, invites, activity), admin, forms, domains, public, responses, webhooks
+  src/auth.ts               sessions, active company, permission checks
+  src/lib/permissions.ts    permission list and default roles
+  src/scripts/              create-admin command
   src/lib/                  validation, domains, safe fetching, leads, webhooks queue, CSV
   test/                     integration tests
 web/src/
-  pages/                    Forms, Form editor, Responses, Webhooks, Domains, Preview
+  pages/                    Forms, Form editor, Responses, Webhooks, Domains, Team, Roles, Activity, Company, Account, Platform admin, sign-in pages, Preview
   components/               editor parts, webhook panel, lead settings, layout
 docs/                       this guide and its screenshots
 ```
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Problem | Cause and fix |
 |---|---|
@@ -489,15 +633,23 @@ docs/                       this guide and its screenshots
 | Webhook was switched off | It failed 10 times in a row or replied 410. Fix the endpoint, turn it on, then Retry all failed |
 | Webhook to localhost is rejected | Set `DEV_ALLOW_PRIVATE_FETCH=true` in `server/.env` (development only) and restart |
 | Emails aren't arriving | `SMTP_URL` isn't set; in development the emails are printed in the server console |
+| "Too many failed attempts" when signing in | The account is locked for 15 minutes after 5 wrong passwords. Wait, use Forgot password (it also unlocks), or a platform admin can unlock it |
+| Invitation link says invalid or expired | It was used, cancelled or is older than 7 days. Ask an admin to click Resend on the Team page |
+| "Sign in as … to accept this invitation" | That email already has an account. Sign in with it, then open the link again |
+| A page says "You don't have access" | Your role doesn't include that permission. Ask a company admin to change your role |
+| "… is suspended" | A platform admin suspended your company. Contact the platform operator |
 | `EPERM` error from Prisma on Windows | The running dev server locks the Prisma engine. Stop `npm run dev`, run the Prisma command, start again |
 
 ---
 
-## 12. Known limits and next steps for production
+## 13. Known limits and next steps for production
 
 - The Origin check stops other **websites** from using a form, but scripts can forge headers. Add a CAPTCHA (for example Cloudflare Turnstile) for stronger bot protection.
 - Move to PostgreSQL and a Redis-backed rate limiter when running more than one server.
 - Webhook deliveries already use a durable queue in the database. Domain re-verification still runs on a timer inside the server. At high volume, move both to a dedicated job queue (BullMQ, SQS).
 - Webhook custom header values (such as CRM API keys) and signing secrets are stored as plain text in the database. Encrypt them before production.
 - View counts include every widget load and can be inflated by bots.
-- Still to build: email verification and password reset, teams and roles, ready-made CRM integrations, file uploads, form analytics.
+- Accounts: add two-factor authentication (TOTP) and single sign-on (Google / Microsoft) for companies that need them.
+- Roles apply to the whole company. Limiting a role to specific forms or campuses (for example, a counsellor who sees only one campus's leads) is the next step.
+- Set `SMTP_URL` in production: invitations, password resets and verification links are sent by email.
+- Still to build: ready-made CRM integrations, file uploads, form analytics, billing per company.

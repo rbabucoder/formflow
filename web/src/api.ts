@@ -1,4 +1,20 @@
 import type {
+  CompanyRef,
+  AdminCompany,
+  AdminCompanyDetail,
+  AdminStats,
+  AdminUser,
+  AuditEntry,
+  AuthConfig,
+  CompanyInfo,
+  Invite,
+  InvitePreview,
+  Me,
+  Member,
+  Paged,
+  Permission,
+  Role,
+  SessionInfo,
   CheckResult,
   Domain,
   Facets,
@@ -9,7 +25,6 @@ import type {
   ResponsesQuery,
   ResponsesResult,
   Submission,
-  User,
   VerifyMethod,
   DeliveryDetail,
   DeliveryPage,
@@ -20,10 +35,17 @@ import type {
 
 const enc = encodeURIComponent;
 
+/** Query string from the defined, non-empty params. */
+const qs = (params: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString();
+
 /** Where the widget script is served from (shown in embed codes). */
 export const API_PUBLIC_URL: string =
   (import.meta.env.VITE_API_PUBLIC_URL as string | undefined) ||
   (import.meta.env.DEV ? 'http://localhost:4000' : window.location.origin);
+
+/** Fired when an API call finds the session gone, so the app can send the user back to sign in. */
+export const SESSION_EXPIRED_EVENT = 'formflow:session-expired';
 
 export class ApiError extends Error {
   constructor(
@@ -49,7 +71,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok) throw new ApiError(data?.error ?? `Request failed (${res.status})`, res.status, data);
+  if (!res.ok) {
+    // Sign-in and invite endpoints answer 401 for wrong passwords; everything else means the session ended.
+    if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    throw new ApiError(data?.error ?? `Request failed (${res.status})`, res.status, data);
+  }
   return data as T;
 }
 
@@ -74,11 +100,58 @@ function prettyPath(path: string): string {
 }
 
 export const api = {
-  me: () => request<{ user: User }>('GET', '/auth/me'),
-  login: (body: { email: string; password: string }) => request<{ user: User }>('POST', '/auth/login', body),
-  register: (body: { name: string; email: string; password: string }) =>
-    request<{ user: User }>('POST', '/auth/register', body),
+  // ---- Auth & own account ----
+  authConfig: () => request<AuthConfig>('GET', '/auth/config'),
+  me: () => request<Me>('GET', '/auth/me'),
+  login: (body: { email: string; password: string }) => request<{ ok: true }>('POST', '/auth/login', body),
+  register: (body: { name: string; email: string; password: string; company: string }) => request<{ ok: true }>('POST', '/auth/register', body),
   logout: () => request<void>('POST', '/auth/logout'),
+  switchCompany: (orgId: string) => request<Me>('POST', '/auth/switch-company', { orgId }),
+  forgotPassword: (email: string) => request<{ ok: true; message: string }>('POST', '/auth/forgot-password', { email }),
+  resetPassword: (token: string, password: string) => request<{ ok: true }>('POST', '/auth/reset-password', { token, password }),
+  verifyEmail: (token: string) => request<{ ok: true }>('POST', '/auth/verify-email', { token }),
+  resendVerification: () => request<{ ok: true; alreadyVerified?: boolean }>('POST', '/auth/resend-verification'),
+  updateProfile: (name: string) => request<Me>('PATCH', '/auth/profile', { name }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: true; signedOut: number }>('POST', '/auth/change-password', { currentPassword, newPassword }),
+  listSessions: () => request<{ items: SessionInfo[] }>('GET', '/auth/sessions'),
+  revokeSession: (id: string) => request<void>('DELETE', `/auth/sessions/${enc(id)}`),
+  revokeOtherSessions: () => request<{ signedOut: number }>('POST', '/auth/sessions/revoke-others'),
+  getInvite: (token: string) => request<InvitePreview>('GET', `/auth/invites/${enc(token)}`),
+  acceptInvite: (token: string, body: { name?: string; password?: string } = {}) =>
+    request<{ ok: true; company: string }>('POST', `/auth/invites/${enc(token)}/accept`, body),
+
+  // ---- Company: team, roles, invites, activity ----
+  company: () => request<CompanyInfo>('GET', '/company'),
+  renameCompany: (name: string) => request<CompanyInfo>('PATCH', '/company', { name }),
+  leaveCompany: () => request<{ ok: true }>('POST', '/company/leave'),
+  listMembers: () => request<{ items: Member[] }>('GET', '/company/members'),
+  changeMemberRole: (id: string, roleId: string) => request<{ ok: true }>('PATCH', `/company/members/${enc(id)}`, { roleId }),
+  removeMember: (id: string) => request<void>('DELETE', `/company/members/${enc(id)}`),
+  listInvites: () => request<{ items: Invite[] }>('GET', '/company/invites'),
+  invite: (email: string, roleId: string) => request<Invite>('POST', '/company/invites', { email, roleId }),
+  resendInvite: (id: string) => request<Invite>('POST', `/company/invites/${enc(id)}/resend`),
+  cancelInvite: (id: string) => request<void>('DELETE', `/company/invites/${enc(id)}`),
+  listRoles: () => request<{ items: Role[] }>('GET', '/company/roles'),
+  createRole: (body: { name: string; description: string; permissions: Permission[] }) => request<Role>('POST', '/company/roles', body),
+  updateRole: (id: string, body: { name: string; description: string; permissions: Permission[] }) => request<Role>('PUT', `/company/roles/${enc(id)}`, body),
+  deleteRole: (id: string) => request<void>('DELETE', `/company/roles/${enc(id)}`),
+  companyAudit: (params: { page?: number; action?: string; actor?: string }) => request<Paged<AuditEntry>>('GET', `/company/audit?${qs(params)}`),
+
+  // ---- Platform admin ----
+  adminStats: () => request<AdminStats>('GET', '/admin/stats'),
+  adminCompanies: (params: { q?: string; status?: string; page?: number }) => request<Paged<AdminCompany>>('GET', `/admin/companies?${qs(params)}`),
+  adminCompany: (id: string) => request<AdminCompanyDetail>('GET', `/admin/companies/${enc(id)}`),
+  adminCreateCompany: (name: string, ownerEmail: string) =>
+    request<CompanyRef & { invite: Invite }>('POST', '/admin/companies', { name, ownerEmail }),
+  adminUpdateCompany: (id: string, body: { name?: string; status?: 'active' | 'suspended' }) => request<CompanyRef>('PATCH', `/admin/companies/${enc(id)}`, body),
+  adminDeleteCompany: (id: string, confirm: string) => request<void>('DELETE', `/admin/companies/${enc(id)}`, { confirm }),
+  adminInviteOwner: (id: string, email: string) => request<Invite>('POST', `/admin/companies/${enc(id)}/invite-owner`, { email }),
+  adminUsers: (params: { q?: string; status?: string; page?: number }) => request<Paged<AdminUser>>('GET', `/admin/users?${qs(params)}`),
+  adminUpdateUser: (id: string, body: { status?: 'active' | 'disabled'; isPlatformAdmin?: boolean }) => request<{ ok: true }>('PATCH', `/admin/users/${enc(id)}`, body),
+  adminUnlockUser: (id: string) => request<{ ok: true }>('POST', `/admin/users/${enc(id)}/unlock`),
+  adminSendReset: (id: string) => request<{ ok: true }>('POST', `/admin/users/${enc(id)}/send-reset`),
+  adminAudit: (params: { page?: number; scope?: 'platform' | 'all' }) => request<Paged<AuditEntry>>('GET', `/admin/audit?${qs(params)}`),
 
   formMeta: () => request<{ patterns: PatternOption[] }>('GET', '/forms/meta'),
   listForms: () => request<{ forms: Form[] }>('GET', '/forms'),

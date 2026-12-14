@@ -9,7 +9,9 @@ import { ZodError } from 'zod';
 import { config } from './config.js';
 import { prisma } from './db.js';
 import { HttpError } from './lib/errors.js';
+import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
+import { companyRoutes } from './routes/company.js';
 import { domainRoutes } from './routes/domains.js';
 import { formRoutes } from './routes/forms.js';
 import { publicRoutes } from './routes/public.js';
@@ -29,10 +31,23 @@ export async function buildApp() {
   });
 
   app.decorateRequest('user', null);
+  app.decorateRequest('auth', null);
 
   await app.register(helmet);
   await app.register(cookie);
   await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+
+  // CSRF defence in depth (the session cookie is already SameSite=Lax): dashboard API calls that change
+  // something must come from the dashboard's own origin. The widget API (/api/public) is cross-origin by design.
+  const trustedOrigins = new Set([new URL(config.PUBLIC_URL).origin, new URL(config.dashboardUrl).origin]);
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+    if (!req.url.startsWith('/api/') || req.url.startsWith('/api/public/')) return;
+    const origin = req.headers.origin;
+    if (!origin) return; // non-browser clients; browsers always send Origin on cross-site POSTs
+    const local = !config.isProd && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    if (!trustedOrigins.has(origin) && !local) return reply.status(403).send({ error: 'Cross-site request blocked' });
+  });
 
   app.setErrorHandler((error: FastifyError, req, reply) => {
     if (error instanceof ZodError) {
@@ -53,6 +68,8 @@ export async function buildApp() {
   });
 
   await app.register(authRoutes, { prefix: '/api/auth' });
+  await app.register(companyRoutes, { prefix: '/api/company' });
+  await app.register(adminRoutes, { prefix: '/api/admin' });
   await app.register(formRoutes, { prefix: '/api/forms' });
   await app.register(domainRoutes, { prefix: '/api/domains' });
   await app.register(publicRoutes, { prefix: '/api/public' });

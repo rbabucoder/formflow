@@ -16,6 +16,16 @@ const schema = z.object({
   ALLOW_LOCALHOST_ORIGINS: bool,
   TRUST_PROXY: bool,
   SESSION_TTL_DAYS: z.coerce.number().int().positive().max(90).default(7),
+  /** Sign out after this many hours without activity. 0 = only the absolute SESSION_TTL_DAYS applies. */
+  SESSION_IDLE_HOURS: z.coerce.number().int().min(0).max(24 * 30).default(72),
+  /** Anyone can create a company from the sign-up page. Unset: on in development, off in production (companies are created by a platform admin). */
+  ALLOW_SIGNUP: z.enum(['true', 'false']).optional(),
+  /** Failed sign-ins in a row before the account is locked for LOGIN_LOCK_MINUTES. */
+  LOGIN_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(50).default(5),
+  LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(15),
+  INVITE_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+  /** Activity log entries older than this are deleted. */
+  AUDIT_LOG_DAYS: z.coerce.number().int().min(7).max(3650).default(365),
   /** How often verified domains are re-checked. 0 disables the background job. */
   REVERIFY_INTERVAL_MINUTES: z.coerce.number().int().min(0).default(360),
   /** Dev only: let webhooks/verification reach localhost & private IPs. Always off in production. */
@@ -50,6 +60,7 @@ if (isProd && !parsed.data.APP_SECRET) {
 export const config = {
   ...parsed.data,
   isProd,
+  allowSignup: parsed.data.ALLOW_SIGNUP ? parsed.data.ALLOW_SIGNUP === 'true' : !isProd,
   appSecret: parsed.data.APP_SECRET ?? randomBytes(32).toString('hex'),
   dashboardUrl: (parsed.data.DASHBOARD_URL ?? (isProd ? parsed.data.PUBLIC_URL : 'http://localhost:5173')).replace(/\/$/, ''),
   /** Server-side fetches (webhooks, site verification) may use plain http only outside production. */

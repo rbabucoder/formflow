@@ -122,8 +122,9 @@ describe('lead features', () => {
     assert.equal(item.meta.utm_campaign, 'btech-2027');
     assert.equal(item.meta.pageUrl, 'https://college.edu/apply');
 
-    assert.equal(sent.length, 1);
-    const mail = sent[0]!;
+    const leadMails = sent.filter((m) => m.subject.startsWith('New response'));
+    assert.equal(leadMails.length, 1);
+    const mail = leadMails[0]!;
     assert.deepEqual(mail.to, ['admissions@college.test']);
     assert.ok(!/[\r\n]/.test(mail.subject), 'no header injection via form name');
     assert.match(mail.text, /Source: google \/ cpc/);

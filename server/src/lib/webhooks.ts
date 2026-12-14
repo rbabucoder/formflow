@@ -9,6 +9,7 @@ import { flushBackground, runInBackground } from './background.js';
 import type { FormField } from './fields.js';
 import type { LeadMeta } from './leads.js';
 import { mailer } from './notify.js';
+import { memberEmailsWith } from './tenancy.js';
 import { assertSafeUrl, fetcher, FetchError } from './safeFetch.js';
 
 /* ───────────────────────── constants ───────────────────────── */
@@ -313,7 +314,7 @@ function nextDelay(attempt: number, retryAfter: number | null): number {
 export async function attemptDelivery(id: string, opts: { force?: boolean } = {}): Promise<void> {
   const d = await prisma.webhookDelivery.findUnique({
     where: { id },
-    include: { webhook: { include: { form: { select: { id: true, name: true, user: { select: { email: true } } } } } } },
+    include: { webhook: { include: { form: { select: { id: true, name: true, orgId: true } } } } },
   });
   if (!d || d.status === 'success' || d.status === 'failed') return;
   const wh = d.webhook;
@@ -394,7 +395,7 @@ export async function attemptDelivery(id: string, opts: { force?: boolean } = {}
   if (d.submissionId && d.event === 'submission.created') await refreshSubmissionStatus(d.submissionId);
 }
 
-type DeliveryWithHook = WebhookDelivery & { webhook: Webhook & { form: { id: string; name: string; user: { email: string } } } };
+type DeliveryWithHook = WebhookDelivery & { webhook: Webhook & { form: { id: string; name: string; orgId: string } } };
 
 async function finish(d: DeliveryWithHook, data: Partial<WebhookDelivery> & { status: 'success' | 'failed' }, gone = false): Promise<void> {
   const now = new Date();
@@ -414,7 +415,7 @@ async function finish(d: DeliveryWithHook, data: Partial<WebhookDelivery> & { st
   if (d.submissionId && d.event === 'submission.created') await refreshSubmissionStatus(d.submissionId);
 }
 
-async function disableWebhook(wh: Webhook, form: { id: string; name: string; user: { email: string } }, reason: string) {
+async function disableWebhook(wh: Webhook, form: { id: string; name: string; orgId: string }, reason: string) {
   await prisma.webhook.update({ where: { id: wh.id }, data: { isActive: false, disabledReason: `Automatically disabled: ${reason}` } });
   const link = `${config.dashboardUrl}/webhooks?webhook=${encodeURIComponent(wh.id)}&status=failed`;
   const text = [
@@ -428,9 +429,12 @@ async function disableWebhook(wh: Webhook, form: { id: string; name: string; use
     `Delivery log: ${link}`,
   ].join('\n');
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  // Everyone in the company who can fix it hears about it.
+  const to = await memberEmailsWith(form.orgId, 'webhooks.manage');
+  if (!to.length) return;
   await mailer
     .send({
-      to: [form.user.email],
+      to,
       subject: `Webhook disabled: ${form.name}`.replace(/[\r\n]+/g, ' ').slice(0, 200),
       text,
       html: `<p>Your webhook for <strong>${esc(form.name)}</strong> was disabled.</p><p>URL: ${esc(wh.url)}<br>Reason: ${esc(reason)}</p><p>New responses are not being sent to it. Fix the endpoint, turn the webhook back on, then use “Retry all failed”.</p><p><a href="${esc(link)}">Open delivery log</a></p>`,

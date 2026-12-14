@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api';
+import { useAuth } from '../auth';
 import { timeAgo, webhookState } from '../components/WebhooksPanel';
 import type { DeliveryDetail, DeliveryPage, DeliveryStatus, Form, Webhook, WebhookDelivery } from '../types';
 
@@ -32,6 +33,10 @@ function pageList(cur: number, total: number): (number | '…')[] {
 const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 export function WebhooksPage() {
+  const { can } = useAuth();
+  const canManage = can('webhooks.manage');
+  // The delivery detail shows the lead's data, so it also needs permission to view responses.
+  const canOpen = can('responses.view');
   const [params, setParams] = useSearchParams();
   const formId = params.get('form') ?? '';
   const webhookId = params.get('webhook') ?? '';
@@ -139,9 +144,11 @@ export function WebhooksPage() {
           <button className="btn btn-secondary" onClick={() => setTick((n) => n + 1)}>
             Refresh
           </button>
-          <button className="btn btn-primary" onClick={retryFailed} disabled={!failedCount}>
-            Retry all failed{failedCount ? ` (${failedCount})` : ''}
-          </button>
+          {canManage && (
+            <button className="btn btn-primary" onClick={retryFailed} disabled={!failedCount}>
+              Retry all failed{failedCount ? ` (${failedCount})` : ''}
+            </button>
+          )}
         </div>
       </header>
 
@@ -288,7 +295,7 @@ export function WebhooksPage() {
             </thead>
             <tbody>
               {data?.items.map((d) => (
-                <tr key={d.id} onClick={() => setDetailId(d.id)}>
+                <tr key={d.id} onClick={canOpen ? () => setDetailId(d.id) : undefined} title={canOpen ? undefined : "Viewing delivery details needs permission to view responses"}>
                   <td className="nowrap muted">{fmt(d.createdAt)}</td>
                   <td className="nowrap">
                     {EVENT_LABEL[d.event] ?? d.event}
@@ -363,6 +370,7 @@ export function WebhooksPage() {
       {detailId && (
         <DeliveryDrawer
           id={detailId}
+          canResend={canManage}
           onClose={() => setDetailId(null)}
           onRedelivered={(d) => {
             setNotice('Resend queued. It will appear at the top of the log.');
@@ -387,7 +395,7 @@ function pretty(body: string | null | undefined, headers?: Record<string, string
   return body;
 }
 
-function DeliveryDrawer({ id, onClose, onRedelivered }: { id: string; onClose: () => void; onRedelivered: (d: WebhookDelivery) => void }) {
+function DeliveryDrawer({ id, canResend, onClose, onRedelivered }: { id: string; canResend: boolean; onClose: () => void; onRedelivered: (d: WebhookDelivery) => void }) {
   const [d, setD] = useState<DeliveryDetail | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -543,9 +551,13 @@ function DeliveryDrawer({ id, onClose, onRedelivered }: { id: string; onClose: (
           )}
         </div>
         <div className="drawer-foot">
-          <button className="btn btn-primary" onClick={resend} disabled={!d || busy || Boolean(inFlight)} title={inFlight ? 'Still being retried' : ''}>
-            {busy ? 'Queuing…' : 'Resend'}
-          </button>
+          {canResend ? (
+            <button className="btn btn-primary" onClick={resend} disabled={!d || busy || Boolean(inFlight)} title={inFlight ? 'Still being retried' : ''}>
+              {busy ? 'Queuing…' : 'Resend'}
+            </button>
+          ) : (
+            <span />
+          )}
           <button className="btn btn-secondary" onClick={onClose}>
             Close
           </button>

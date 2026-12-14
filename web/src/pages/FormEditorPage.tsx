@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api';
+import { useAuth } from '../auth';
 import { EmbedCode } from '../components/EmbedCode';
 import { FieldEditor } from '../components/FieldEditor';
 import { FormPreview } from '../components/FormPreview';
@@ -103,6 +104,9 @@ export function FormEditorPage() {
   const [triedSave, setTriedSave] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const { can } = useAuth();
+  const canEdit = can('forms.manage');
+  const canSeeDomains = can('domains.view');
 
   const load = useCallback((f: Form) => {
     setForm(f);
@@ -117,9 +121,9 @@ export function FormEditorPage() {
       .getForm(id)
       .then((r) => load(r.form))
       .catch((e) => setError(errorMessage(e)));
-    api.listDomains().then((r) => setDomains(r.domains)).catch(() => undefined);
+    if (canSeeDomains) api.listDomains().then((r) => setDomains(r.domains)).catch(() => undefined);
     api.formMeta().then((r) => setPatterns(r.patterns)).catch(() => undefined);
-  }, [id, load]);
+  }, [id, load, canSeeDomains]);
 
   // Warn before closing the tab with unsaved changes.
   // Deep link from the Webhooks page: /forms/:id#webhooks
@@ -273,15 +277,21 @@ export function FormEditorPage() {
         </div>
         <div className="head-actions">
           <label className="toggle">
-            <input type="checkbox" checked={meta.isActive} onChange={(e) => updateMeta({ isActive: e.target.checked })} />
+            <input type="checkbox" checked={meta.isActive} onChange={(e) => updateMeta({ isActive: e.target.checked })} disabled={!canEdit} />
             <span>{meta.isActive ? 'Active' : 'Paused'}</span>
           </label>
-          <Link className="btn btn-secondary" to={`/responses?form=${id}`}>
-            Responses
-          </Link>
-          <button className="btn btn-primary" onClick={save} disabled={saving || !dirty}>
-            {saving ? 'Saving…' : dirty ? (totalIssues ? `Save (${totalIssues} issue${totalIssues === 1 ? '' : 's'})` : 'Save changes') : notice || 'Saved'}
-          </button>
+          {can('responses.view') && (
+            <Link className="btn btn-secondary" to={`/responses?form=${id}`}>
+              Responses
+            </Link>
+          )}
+          {canEdit ? (
+            <button className="btn btn-primary" onClick={save} disabled={saving || !dirty}>
+              {saving ? 'Saving…' : dirty ? (totalIssues ? `Save (${totalIssues} issue${totalIssues === 1 ? '' : 's'})` : 'Save changes') : notice || 'Saved'}
+            </button>
+          ) : (
+            <span className="badge badge-gray">View only</span>
+          )}
         </div>
       </header>
 
@@ -296,6 +306,8 @@ export function FormEditorPage() {
 
       <div className="editor">
         <section className="editor-main">
+          {/* A disabled fieldset turns every control inside into read-only for roles that can't edit forms. */}
+          <fieldset className="plain-fieldset" disabled={!canEdit}>
           <h2 className="section-title">Fields</h2>
           {fields.map((f, i) => (
             <FieldEditor
@@ -364,16 +376,24 @@ export function FormEditorPage() {
             onChange={(patch) => updateMeta(patch)}
           />
 
-          <WebhooksPanel formId={id} fields={form.fields} />
+          </fieldset>
 
-          <div className="danger-zone">
-            <button className="btn btn-secondary btn-sm" onClick={duplicate}>
-              Duplicate form
-            </button>
-            <button className="btn btn-danger btn-sm" onClick={remove}>
-              Delete form
-            </button>
-          </div>
+          {can('webhooks.view') && <WebhooksPanel formId={id} fields={form.fields} />}
+
+          {(canEdit || can('forms.delete')) && (
+            <div className="danger-zone">
+              {canEdit && (
+                <button className="btn btn-secondary btn-sm" onClick={duplicate}>
+                  Duplicate form
+                </button>
+              )}
+              {can('forms.delete') && (
+                <button className="btn btn-danger btn-sm" onClick={remove}>
+                  Delete form
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         <aside className="editor-side">

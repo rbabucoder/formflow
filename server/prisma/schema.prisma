@@ -9,51 +9,168 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  name         String
-  passwordHash String
-  createdAt    DateTime  @default(now())
-  sessions     Session[]
-  forms        Form[]
-  domains      Domain[]
+  id                String       @id @default(cuid())
+  email             String       @unique
+  name              String
+  passwordHash      String
+  /// Platform operator (us). Manages companies and users; does not see tenant data.
+  isPlatformAdmin   Boolean      @default(false)
+  /// active | disabled (disabled by a platform admin: cannot sign in)
+  status            String       @default("active")
+  emailVerifiedAt   DateTime?
+  /// Failed sign-ins in a row; reaching the limit locks the account until lockedUntil
+  failedLogins      Int          @default(0)
+  lockedUntil       DateTime?
+  passwordChangedAt DateTime     @default(now())
+  lastLoginAt       DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @default(now()) @updatedAt
+  sessions          Session[]
+  memberships       Membership[]
+  authTokens        AuthToken[]
+}
+
+/// A customer company (tenant). Every form, domain, response and webhook belongs to exactly one.
+model Organization {
+  id        String       @id @default(cuid())
+  name      String
+  slug      String       @unique
+  /// active | suspended (suspended by a platform admin: members are locked out, forms stop accepting)
+  status    String       @default("active")
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  members   Membership[]
+  roles     Role[]
+  invites   Invite[]
+  forms     Form[]
+  domains   Domain[]
+}
+
+/// Roles are defined by each company. The owner role (key = owner) always has every permission and cannot be edited.
+model Role {
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name        String
+  description String       @default("")
+  /// JSON array of permission keys (see src/lib/permissions.ts)
+  permissions String       @default("[]")
+  /// "owner" for the built-in owner role; null for company-defined roles
+  key         String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  members     Membership[]
+  invites     Invite[]
+
+  @@unique([orgId, name])
+  @@unique([orgId, key])
+}
+
+model Membership {
+  id        String       @id @default(cuid())
+  orgId     String
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId    String
+  role      Role         @relation(fields: [roleId], references: [id])
+  createdAt DateTime     @default(now())
+
+  @@unique([orgId, userId])
+  @@index([userId])
+  @@index([roleId])
+}
+
+model Invite {
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  email       String
+  roleId      String
+  role        Role         @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  /// sha256 of the emailed token
+  tokenHash   String       @unique
+  invitedById String?
+  expiresAt   DateTime
+  createdAt   DateTime     @default(now())
+
+  @@unique([orgId, email])
+}
+
+/// One-time email tokens: password_reset | email_verify. Only the hash is stored.
+model AuthToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, type])
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  tokenHash String   @unique
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The company this session is working in (users can belong to several)
+  orgId      String?
+  ip         String?
+  userAgent  String?
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
 
   @@index([userId])
 }
 
+/// Who did what. orgId null = platform-level action.
+model AuditLog {
+  id         String   @id @default(cuid())
+  orgId      String?
+  actorId    String?
+  actorEmail String
+  action     String
+  targetType String?
+  targetId   String?
+  /// JSON object with action details
+  meta       String   @default("{}")
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([createdAt])
+}
+
 model Domain {
-  id                String    @id @default(cuid())
-  userId            String
-  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                String       @id @default(cuid())
+  orgId             String
+  org               Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   hostname          String
   verifyToken       String
   verifiedAt        DateTime?
   /// dns | meta | file: the method that last succeeded
   method            String?
-  includeSubdomains Boolean   @default(true)
+  includeSubdomains Boolean      @default(true)
   lastCheckedAt     DateTime?
   /// Consecutive failed re-checks while verified; 3 in a row revokes verification
-  failedChecks      Int       @default(0)
+  failedChecks      Int          @default(0)
   lastError         String?
-  createdAt         DateTime  @default(now())
+  createdAt         DateTime     @default(now())
 
-  @@unique([userId, hostname])
+  @@unique([orgId, hostname])
   @@index([verifiedAt, lastCheckedAt])
 }
 
 model Form {
   id             String          @id @default(cuid())
-  userId         String
-  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orgId          String
+  org            Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  /// Who created the form (null if that user was removed)
+  createdById    String?
   publicKey      String          @unique
   name           String
   /// JSON array of field definitions (validated by src/lib/fields.ts)
@@ -61,7 +178,7 @@ model Form {
   submitLabel    String          @default("Submit")
   successMessage String          @default("Thank you! Your response has been received.")
   isActive       Boolean         @default(true)
-  /// JSON array of hostnames this form may run on; empty = all of the owner's verified domains
+  /// JSON array of hostnames this form may run on; empty = all of the company's verified domains
   allowedHosts   String          @default("[]")
   viewCount      Int             @default(0)
   /// Deprecated: single legacy webhook. Moved into Webhook rows at startup (lib/backfill.ts); no longer read.
@@ -82,7 +199,7 @@ model Form {
   submissionKeys SubmissionKey[]
   webhooks       Webhook[]
 
-  @@index([userId])
+  @@index([orgId])
 }
 
 model Submission {

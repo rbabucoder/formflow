@@ -389,3 +389,51 @@ textarea.input { resize: vertical; }
 .timeline li.next::before { background: #f59e0b; }
 .live-dot::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 5px; vertical-align: middle; animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: 0.2; } }
+
+/* ---- Accounts, team & roles ---- */
+.nav-heading { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #9ca3af; padding: 18px 12px 6px; }
+.company-switch { margin: 0 0 14px; }
+.company-btn { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; font: inherit; background: #f9fafb; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; cursor: pointer; }
+.company-btn:hover:not(:disabled) { border-color: var(--border-strong); background: #fff; }
+.company-btn:disabled { cursor: default; color: inherit; opacity: 1; }
+.company-avatar { width: 30px; height: 30px; flex: none; border-radius: 8px; background: var(--primary); color: #fff; display: grid; place-items: center; font-weight: 700; }
+.company-name { display: block; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.company-role { display: block; font-size: 12px; color: var(--muted); }
+.company-switch .popover { width: 100%; }
+.user-link { display: block; border-radius: 8px; padding: 4px 6px; margin: 0 -6px 4px; color: inherit; }
+.user-link:hover, .user-link.active { background: #f3f4f6; text-decoration: none; }
+.verify-banner { background: #fffbeb; border-bottom: 1px solid #fde68a; color: #92400e; font-size: 14px; padding: 9px 28px; }
+.link-btn { font: inherit; background: none; border: 0; padding: 0; color: var(--primary); font-weight: 600; cursor: pointer; text-decoration: underline; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card-pad { padding: 14px 16px; }
+.toolbar-row.card-pad { border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.invite-form { margin-bottom: 16px; }
+.invite-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-top: 12px; }
+.invite-row > label { min-width: 160px; }
+.share-card { margin-bottom: 16px; border-color: #c7d2fe; background: #fafbff; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.block { display: block; }
+.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.role-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
+.role-card { display: flex; flex-direction: column; gap: 8px; }
+.role-card .chips { margin: 0; }
+.role-desc { margin: 0; }
+.role-actions { margin-top: auto; padding-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.meter { height: 6px; background: #f3f4f6; border-radius: 99px; overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--primary); border-radius: 99px; }
+.perm-group { border: 1px solid var(--border); border-radius: 10px; padding: 6px 14px 8px; margin: 0 0 12px; }
+.perm-group legend { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 0 6px; }
+.perm-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; }
+.perm-row:last-child { border-bottom: 0; }
+.perm-row input { margin-top: 3px; accent-color: var(--primary); width: 16px; height: 16px; flex: none; }
+.perm-row.disabled { opacity: 0.55; cursor: not-allowed; }
+.pw-wrap { position: relative; }
+.pw-wrap .input { padding-right: 60px; }
+.pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); font: inherit; font-size: 12px; font-weight: 600; color: var(--muted); background: none; border: 0; padding: 4px 8px; cursor: pointer; }
+.pw-meter { height: 4px; background: #f3f4f6; border-radius: 99px; overflow: hidden; margin: 6px 0 4px; }
+.pw-meter span { display: block; height: 100%; transition: width 0.2s; }
+.pw-weak { background: var(--danger); }
+.pw-fair { background: #f59e0b; }
+.pw-good { background: #10b981; }
+.pw-strong { background: var(--success); }
+@media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }

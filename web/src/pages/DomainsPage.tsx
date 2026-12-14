@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage, verificationChecks } from '../api';
+import { useAuth } from '../auth';
 import { CopyButton } from '../components/CopyButton';
 import { METHOD_LABELS, type CheckResult, type Domain, type DomainStatus, type VerifyMethod } from '../types';
 
@@ -116,6 +117,7 @@ function CheckList({ checks }: { checks: CheckResult[] }) {
 }
 
 export function DomainsPage() {
+  const canManage = useAuth().can('domains.manage');
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [hostname, setHostname] = useState('');
   const [includeSubs, setIncludeSubs] = useState(true);
@@ -194,6 +196,7 @@ export function DomainsPage() {
         </div>
       </header>
 
+      {canManage && (
       <form className="card" onSubmit={add} noValidate>
         <div className="inline-form">
           <input
@@ -218,6 +221,7 @@ export function DomainsPage() {
           Also allow subdomains (www, apply, admissions…)
         </label>
       </form>
+      )}
 
       {error && <div className="alert alert-error">{error}</div>}
       {domains === null && !error && <div className="muted">Loading…</div>}
@@ -237,15 +241,17 @@ export function DomainsPage() {
               <h3 className="mono">{d.hostname}</h3>
               <div className="head-actions">
                 <span className={`badge ${st.cls}`}>{st.label}</span>
-                <button className="btn btn-ghost btn-sm" onClick={() => remove(d)}>
-                  Remove
-                </button>
+                {canManage && (
+                  <button className="btn btn-ghost btn-sm" onClick={() => remove(d)}>
+                    Remove
+                  </button>
+                )}
               </div>
             </div>
 
             <div className="domain-meta">
               <label className="checkbox-row">
-                <input type="checkbox" checked={d.includeSubdomains} onChange={(e) => toggleSubs(d, e.target.checked)} />
+                <input type="checkbox" checked={d.includeSubdomains} onChange={(e) => toggleSubs(d, e.target.checked)} disabled={!canManage} />
                 Include subdomains {d.includeSubdomains && <span className="muted small">(*.{d.hostname})</span>}
               </label>
               {d.verified && d.method && <span className="muted small">Method: {METHOD_LABELS[d.method]}</span>}
@@ -266,9 +272,11 @@ export function DomainsPage() {
             {!d.verified && <Instructions domain={d} />}
 
             <div className="row-gap">
-              <button className="btn btn-primary btn-sm" onClick={() => verify(d)} disabled={busyId === d.id}>
-                {busyId === d.id ? 'Checking…' : d.verified ? 'Re-check now' : 'Verify'}
-              </button>
+              {canManage && (
+                <button className="btn btn-primary btn-sm" onClick={() => verify(d)} disabled={busyId === d.id}>
+                  {busyId === d.id ? 'Checking…' : d.verified ? 'Re-check now' : 'Verify'}
+                </button>
+              )}
               {d.verified && d.reverifyEveryMinutes > 0 && (
                 <span className="hint">Re-checked automatically every {Math.round(d.reverifyEveryMinutes / 60)} hours.</span>
               )}

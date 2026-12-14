@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api';
+import { useAuth } from '../auth';
 import type { Facets, FieldFilter, Form, FormField, ResponseItem, ResponsesQuery, ResponsesResult, WebhookFilter } from '../types';
 
 /* ───────────────────────── helpers ───────────────────────── */
@@ -107,6 +108,9 @@ function useDismiss(open: boolean, close: () => void) {
 /* ───────────────────────── page ───────────────────────── */
 
 export function ResponsesPage() {
+  const { can } = useAuth();
+  const canExport = can('responses.export');
+  const canDelete = can('responses.delete');
   const [params, setParams] = useSearchParams();
   const formId = params.get('form') ?? '';
   const q = params.get('q') ?? '';
@@ -368,7 +372,7 @@ export function ResponsesPage() {
         </div>
         <div className="head-actions">
           {formId && fields.length > 0 && <ColumnChooser fields={fields} hidden={hidden} onToggle={toggleHidden} />}
-          <ExportMenu total={total} canLimitColumns={Boolean(formId) && hidden.length > 0} onExport={(fmt, vis) => doExport(fmt, false, vis)} />
+          {canExport && <ExportMenu total={total} canLimitColumns={Boolean(formId) && hidden.length > 0} onExport={(fmt, vis) => doExport(fmt, false, vis)} />}
         </div>
       </header>
 
@@ -471,20 +475,26 @@ export function ResponsesPage() {
           <strong>{selected.size} selected</strong>
           {selected.size >= 500 && <span className="muted small">(max 500)</span>}
           <span className="grow" />
-          <button className="btn btn-secondary btn-sm" onClick={() => doExport('csv', true, hidden.length > 0)}>
-            Export CSV
-          </button>
-          <button className="btn btn-secondary btn-sm" onClick={() => doExport('json', true, hidden.length > 0)}>
-            Export JSON
-          </button>
-          {forms.some((f) => f.webhookCount > 0) && (
+          {canExport && (
+            <>
+              <button className="btn btn-secondary btn-sm" onClick={() => doExport('csv', true, hidden.length > 0)}>
+                Export CSV
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={() => doExport('json', true, hidden.length > 0)}>
+                Export JSON
+              </button>
+            </>
+          )}
+          {can('webhooks.manage') && forms.some((f) => f.webhookCount > 0) && (
             <button className="btn btn-secondary btn-sm" onClick={() => resendWebhooks([...selected])}>
               Resend to webhooks
             </button>
           )}
-          <button className="btn btn-danger btn-sm" onClick={() => deleteIds([...selected])}>
-            Delete
-          </button>
+          {canDelete && (
+            <button className="btn btn-danger btn-sm" onClick={() => deleteIds([...selected])}>
+              Delete
+            </button>
+          )}
           <button className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set())}>
             Clear selection
           </button>
@@ -586,9 +596,11 @@ export function ResponsesPage() {
                       <button className="icon-btn" title="View details" onClick={() => setDetail(s)}>
                         ⤢
                       </button>
-                      <button className="icon-btn danger" title="Delete response" onClick={() => deleteIds([s.id])}>
-                        ✕
-                      </button>
+                      {canDelete && (
+                        <button className="icon-btn danger" title="Delete response" onClick={() => deleteIds([s.id])}>
+                          ✕
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -643,7 +655,7 @@ export function ResponsesPage() {
         </div>
       )}
 
-      {detail && <DetailDrawer item={detail} fields={formsById.get(detail.formId)?.fields ?? fields} onClose={() => setDetail(null)} onDelete={() => deleteIds([detail.id])} />}
+      {detail && <DetailDrawer item={detail} fields={formsById.get(detail.formId)?.fields ?? fields} onClose={() => setDetail(null)} onDelete={canDelete ? () => deleteIds([detail.id]) : undefined} />}
     </div>
   );
 }
@@ -846,7 +858,7 @@ function ExportMenu({ total, canLimitColumns, onExport }: { total: number; canLi
   );
 }
 
-function DetailDrawer({ item, fields, onClose, onDelete }: { item: ResponseItem; fields: FormField[]; onClose: () => void; onDelete: () => void }) {
+function DetailDrawer({ item, fields, onClose, onDelete }: { item: ResponseItem; fields: FormField[]; onClose: () => void; onDelete?: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', onKey);
@@ -919,9 +931,13 @@ function DetailDrawer({ item, fields, onClose, onDelete }: { item: ResponseItem;
           <div className="muted small drawer-id">ID: {item.id}</div>
         </div>
         <div className="drawer-foot">
-          <button className="btn btn-danger" onClick={onDelete}>
-            Delete response
-          </button>
+          {onDelete ? (
+            <button className="btn btn-danger" onClick={onDelete}>
+              Delete response
+            </button>
+          ) : (
+            <span />
+          )}
           <button className="btn btn-secondary" onClick={onClose}>
             Close
           </button>
