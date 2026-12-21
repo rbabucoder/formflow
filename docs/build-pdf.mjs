@@ -1,5 +1,6 @@
-// Builds docs/FormFlow-Guide.pdf from docs/FormFlow-Guide.md using headless Chrome (no npm dependencies).
-// Usage: node docs/build-pdf.mjs   (or: npm run docs:pdf)
+// Builds a PDF from a Markdown file in docs/ using headless Chrome (no npm dependencies).
+// Usage: node docs/build-pdf.mjs [docs/Some-Guide.md]   (default: docs/FormFlow-Guide.md; npm run docs:pdf builds all guides)
+// The cover subtitle can be set in the Markdown with <!-- subtitle: ... -->
 // Set CHROME_PATH if Chrome is not in the default Windows location.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,8 +9,8 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DOCS = dirname(fileURLToPath(import.meta.url));
-const SRC = join(DOCS, 'FormFlow-Guide.md');
-const OUT = join(DOCS, 'FormFlow-Guide.pdf');
+const SRC = process.argv[2] ? join(process.cwd(), process.argv[2]) : join(DOCS, 'FormFlow-Guide.md');
+const OUT = SRC.replace(/\.md$/i, '.pdf');
 const CHROME =
   process.env.CHROME_PATH ||
   ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(existsSync);
@@ -138,7 +139,10 @@ function markdown(md) {
 
 const md = readFileSync(SRC, 'utf8');
 const title = md.match(/^#\s+(.*)$/m)[1];
-const body = md.replace(/^#\s+.*\n/, ''); // the cover shows the title
+const body = md.replace(/^#\s+.*\n/, '').replace(/<!--[\s\S]*?-->\n?/g, ''); // the cover shows the title
+const subtitle =
+  /<!--\s*subtitle:\s*([\s\S]*?)-->/.exec(md)?.[1]?.trim() ??
+  'Form builder with embeddable widget, domain verification, responses management and webhooks: every feature and every step in one place.';
 const { html, toc } = markdown(body);
 const built = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -180,7 +184,7 @@ strong { color: #111827; }
 <section class="cover">
   <div class="mark">F</div>
   <h1>${esc(title)}</h1>
-  <p class="sub">Form builder with embeddable widget, domain verification, responses management and webhooks: every feature and every step in one place.</p>
+  <p class="sub">${esc(subtitle)}</p>
   <div class="meta">Prototype documentation · Generated ${built}</div>
 </section>
 <section class="toc"><h2>Contents</h2><ol>${toc.map((t) => `<li><a href="#${t.id}">${t.html.replace(/^\d+\.\s*/, '')}</a></li>`).join('')}</ol></section>

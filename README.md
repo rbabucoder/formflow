@@ -7,6 +7,7 @@ Multi-tenant form builder with an embeddable widget and domain verification, sim
 3. Paste the embed snippet on your site. Submissions show up in the dashboard and can be exported as CSV.
 
 **Full guide with screenshots:** [docs/FormFlow-Guide.md](docs/FormFlow-Guide.md) (PDF: `docs/FormFlow-Guide.pdf`, rebuild with `npm run docs:pdf`).
+**Local testing steps (companies, team, roles, login):** [docs/Testing-Guide.md](docs/Testing-Guide.md) (PDF: `docs/Testing-Guide.pdf`).
 
 ## Run locally
 
