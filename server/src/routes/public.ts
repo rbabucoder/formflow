@@ -9,6 +9,8 @@ import { issueFormToken, verifyFormToken } from '../lib/formToken.js';
 import { cleanLeadMeta, dedupeKeys, formAvailability, sourceLabel, type Availability, type LeadMeta } from '../lib/leads.js';
 import { buildLeadEmail, queueLeadEmail } from '../lib/notify.js';
 import { enqueueSubmissionEvent } from '../lib/webhooks.js';
+import { captureLead } from '../lib/crm.js';
+import { bumpStat } from '../lib/stats.js';
 
 const keyParam = z.object({ key: z.string().min(1).max(64) });
 
@@ -89,6 +91,7 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
       return { name: form.name, closed: true, message: closedText(form, availability), opensAt: availability === 'scheduled' ? form.opensAt : null };
     }
     await prisma.form.update({ where: { id: form.id }, data: { viewCount: { increment: 1 } } });
+    await bumpStat(form.id, 'views');
     return {
       name: form.name,
       fields: fields.map(toPublicField),
@@ -96,6 +99,14 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
       successMessage: form.successMessage,
       token: issueFormToken(form.id),
     };
+  });
+
+  /** The widget reports when a visitor starts filling the form, so analytics can show incomplete submissions. */
+  app.post('/forms/:key/events', { bodyLimit: 1024, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { type } = z.object({ type: z.enum(['start']) }).parse(req.body ?? {});
+    const { form, availability } = await loadAuthorizedForm(req);
+    if (availability === 'open' && type === 'start') await bumpStat(form.id, 'starts');
+    return reply.status(204).send();
   });
 
   app.post(
@@ -163,6 +174,8 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
           fields: Object.fromEntries(dupFields.map((id) => [id, `A response with this ${label(id)} was already submitted`])),
         });
       }
+
+      await captureLead(submission, { orgId: form.orgId, fields }).catch((err) => req.log.error({ err, submissionId: submission.id }, 'lead capture failed'));
 
       // Persisted before responding, so a crash right after can't lose the event.
       await enqueueSubmissionEvent('submission.created', form, [submission]).catch((err) => req.log.error(err, 'webhook enqueue failed'));

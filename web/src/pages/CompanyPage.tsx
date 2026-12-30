@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../api';
 import { homePath, useAuth } from '../auth';
-import { timeAgo } from '../permissions';
-import type { AuditEntry, CompanyInfo, Paged } from '../types';
+import type { AuditEntry, CompanyInfo } from '../types';
 
 export function CompanyPage() {
   const { me, can, refresh } = useAuth();
@@ -136,9 +135,41 @@ const ACTIONS: Record<string, string> = {
   'webhook.updated': 'edited a webhook',
   'webhook.deleted': 'deleted a webhook',
   'webhook.secret_rotated': 'rotated a webhook secret',
+  'webhook.tested': 'sent a test webhook',
+  'webhook.redelivered': 'redelivered a webhook',
+  'webhook.retried_failed': 'retried failed webhooks',
+  'responses.viewed': 'viewed responses',
+  'responses.webhook_resent': 'resent responses to webhooks',
+  'domain.updated': 'changed a domain',
+  'domain.verify_failed': 'tried to verify a domain (failed)',
+  'access.denied': 'was denied access',
+  'request.other': 'made a change',
+  'auth.login': 'signed in',
+  'auth.login_failed': 'failed to sign in',
+  'auth.login_blocked': 'was blocked from signing in',
+  'auth.locked': 'got locked out (too many wrong passwords)',
+  'auth.logout': 'signed out',
+  'auth.company_switched': 'switched company',
+  'auth.reset_requested': 'asked for a password reset',
+  'auth.password_reset': 'reset their password',
+  'auth.password_changed': 'changed their password',
+  'auth.email_verified': 'confirmed their email',
+  'auth.verification_resent': 'asked for a new confirmation email',
+  'auth.profile_updated': 'changed their name',
+  'auth.session_revoked': 'signed out a device',
+  'auth.sessions_revoked': 'signed out all other devices',
+  'admin.viewed': 'admin: viewed',
 };
 
 export const actionLabel = (a: string) => ACTIONS[a] ?? a.replace(/[._]/g, ' ');
+
+/** "Chrome · Windows" from a user-agent string; the full string stays in the tooltip. */
+export function deviceLabel(ua: string | null | undefined): string {
+  if (!ua) return '';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl|node|python|axios|postman/i.test(ua) ? 'Script/API' : 'Other';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${browser} · ${os}` : browser;
+}
 
 /** One line of human-readable detail from an entry's metadata. */
 export function auditDetail(e: AuditEntry): string {
@@ -157,98 +188,20 @@ export function auditDetail(e: AuditEntry): string {
     }
     case 'responses.exported':
       return `${s('form')} · ${s('rows')} rows${s('format') ? ` · ${s('format').toUpperCase()}` : ''}`;
+    case 'auth.company_switched':
+      return `${s('from') || '—'} → ${s('to')}`;
+    case 'auth.profile_updated':
+      return `${s('from')} → ${s('to')}`;
+    case 'auth.login_failed':
+    case 'auth.login_blocked':
+    case 'auth.reset_requested':
+      return [s('reason'), s('attempt') && `attempt ${s('attempt')}`].filter(Boolean).join(' · ');
+    case 'access.denied':
+    case 'request.other':
+    case 'admin.viewed':
+    case 'responses.viewed':
+      return [s('method'), s('path')].filter(Boolean).join(' ');
     default:
       return [s('name'), s('email'), s('hostname'), s('url'), s('form'), s('role'), s('count') && `${s('count')} items`].filter(Boolean).join(' · ');
   }
-}
-
-export function ActivityPage() {
-  const [data, setData] = useState<Paged<AuditEntry> | null>(null);
-  const [page, setPage] = useState(1);
-  const [actor, setActor] = useState('');
-  const [action, setAction] = useState('');
-  const [error, setError] = useState('');
-
-  const load = useCallback(() => {
-    api
-      .companyAudit({ page, actor: actor.trim() || undefined, action: action || undefined })
-      .then(setData)
-      .catch((e) => setError(errorMessage(e)));
-  }, [page, actor, action]);
-
-  useEffect(() => {
-    const t = setTimeout(load, 250);
-    return () => clearTimeout(t);
-  }, [load]);
-
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-
-  return (
-    <div className="page page-wide">
-      <header className="page-head">
-        <div>
-          <h1>Activity log</h1>
-          <p className="muted">Who changed what in your company. Kept for a year.</p>
-        </div>
-      </header>
-      {error && <div className="alert alert-error">{error}</div>}
-      <div className="card no-pad">
-        <div className="toolbar-row card-pad">
-          <input className="input input-sm" placeholder="Filter by person (email)" value={actor} onChange={(e) => (setActor(e.target.value), setPage(1))} />
-          <select className="input input-sm" value={action} onChange={(e) => (setAction(e.target.value), setPage(1))}>
-            <option value="">All activity</option>
-            <option value="form">Forms</option>
-            <option value="response">Responses</option>
-            <option value="member">Members</option>
-            <option value="invite">Invitations</option>
-            <option value="role">Roles</option>
-            <option value="domain">Domains</option>
-            <option value="webhook">Webhooks</option>
-            <option value="company">Company</option>
-          </select>
-          <span className="grow" />
-          {data && <span className="muted small">{data.total.toLocaleString()} entries</span>}
-        </div>
-        {!data && !error && <div className="muted card-pad">Loading…</div>}
-        {data && data.items.length === 0 && <div className="muted card-pad">Nothing recorded yet.</div>}
-        {data && data.items.length > 0 && (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Who</th>
-                <th>What</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((e) => (
-                <tr key={e.id}>
-                  <td className="nowrap small" title={new Date(e.createdAt).toLocaleString()}>
-                    {timeAgo(e.createdAt)}
-                  </td>
-                  <td className="small">{e.actorEmail}</td>
-                  <td className="small strong">{actionLabel(e.action)}</td>
-                  <td className="small muted">{auditDetail(e)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-      {pages > 1 && (
-        <div className="pager">
-          <button className="btn btn-secondary btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-            ‹ Newer
-          </button>
-          <span className="muted small">
-            Page {page} of {pages}
-          </span>
-          <button className="btn btn-secondary btn-sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-            Older ›
-          </button>
-        </div>
-      )}
-    </div>
-  );
 }

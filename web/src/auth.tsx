@@ -69,10 +69,11 @@ export function homePath(me: Me | null): string {
   if (!me) return '/login';
   if (!me.org) return me.user.isPlatformAdmin ? '/admin' : '/no-company';
   const p = new Set(me.permissions);
+  if (p.has('analytics.view')) return '/dashboard';
+  if (p.has('responses.view')) return '/leads';
   if (p.has('forms.view')) return '/forms';
   if (p.has('responses.view')) return '/responses';
   if (p.has('webhooks.view')) return '/webhooks';
-  if (p.has('domains.view')) return '/domains';
   if (p.has('team.view')) return '/team';
   return '/account';
 }

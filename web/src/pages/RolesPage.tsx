@@ -11,11 +11,13 @@ const IMPLIES: Partial<Record<Permission, Permission[]>> = {
   'responses.view': ['forms.view'],
   'responses.export': ['responses.view', 'forms.view'],
   'responses.delete': ['responses.view', 'forms.view'],
-  'domains.manage': ['domains.view'],
   'webhooks.view': ['forms.view'],
   'webhooks.manage': ['webhooks.view', 'forms.view'],
   'team.manage': ['team.view'],
   'roles.manage': ['team.view'],
+  'leads.manage': ['responses.view', 'forms.view'],
+  'leads.assign': ['leads.manage', 'responses.view', 'forms.view'],
+  'analytics.view': ['forms.view'],
 };
 
 function withImplied(set: Set<Permission>): Set<Permission> {

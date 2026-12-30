@@ -9,15 +9,17 @@ export const PERMISSIONS = {
   'responses.view': { group: 'Responses', label: 'View responses', description: 'See leads and their details' },
   'responses.export': { group: 'Responses', label: 'Export responses', description: 'Download responses as CSV' },
   'responses.delete': { group: 'Responses', label: 'Delete responses', description: 'Delete individual or bulk responses' },
+  'leads.manage': { group: 'Leads (CRM)', label: 'Work on leads', description: 'Change lead status, add notes and schedule follow-ups' },
+  'leads.assign': { group: 'Leads (CRM)', label: 'Assign leads', description: 'Assign leads to any team member' },
+  'analytics.view': { group: 'Analytics', label: 'View analytics & reports', description: 'See the dashboard, form analytics and reports, and download reports' },
+  // Domains are added and verified by the platform admin; companies can only see them (to limit forms to them).
   'domains.view': { group: 'Domains', label: 'View domains', description: 'See websites and their verification status' },
-  'domains.manage': { group: 'Domains', label: 'Manage domains', description: 'Add, verify and remove websites' },
   'webhooks.view': { group: 'Webhooks', label: 'View webhooks', description: 'See webhook endpoints and delivery logs' },
   'webhooks.manage': { group: 'Webhooks', label: 'Manage webhooks', description: 'Add, edit, test and redeliver webhooks' },
   'team.view': { group: 'Team', label: 'View team', description: 'See members, invites and roles' },
   'team.manage': { group: 'Team', label: 'Manage team', description: 'Invite and remove members, change their roles' },
   'roles.manage': { group: 'Team', label: 'Manage roles', description: 'Create, edit and delete roles' },
   'company.manage': { group: 'Company', label: 'Company settings', description: 'Rename the company' },
-  'audit.view': { group: 'Company', label: 'View activity log', description: 'See who did what in the company' },
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -34,7 +36,9 @@ const IMPLIES: Partial<Record<Permission, Permission[]>> = {
   'responses.view': ['forms.view'],
   'responses.export': ['responses.view', 'forms.view'],
   'responses.delete': ['responses.view', 'forms.view'],
-  'domains.manage': ['domains.view'],
+  'leads.manage': ['responses.view', 'forms.view'],
+  'leads.assign': ['leads.manage', 'responses.view', 'forms.view'],
+  'analytics.view': ['forms.view'],
   'webhooks.view': ['forms.view'],
   'webhooks.manage': ['webhooks.view', 'forms.view'],
   'team.manage': ['team.view'],
@@ -74,11 +78,11 @@ export const DEFAULT_ROLES: { key?: string; name: string; description: string; p
   {
     name: 'Editor',
     description: 'Builds forms and works with leads',
-    permissions: normalizePermissions(['forms.manage', 'responses.export', 'domains.view', 'webhooks.view', 'team.view']),
+    permissions: normalizePermissions(['forms.manage', 'responses.export', 'leads.manage', 'analytics.view', 'domains.view', 'webhooks.view', 'team.view']),
   },
   {
     name: 'Viewer',
-    description: 'Read-only access to forms and leads',
-    permissions: normalizePermissions(['forms.view', 'responses.view']),
+    description: 'Read-only access to forms, leads and analytics',
+    permissions: normalizePermissions(['forms.view', 'responses.view', 'analytics.view']),
   },
 ];

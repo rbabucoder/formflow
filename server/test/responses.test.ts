@@ -140,13 +140,13 @@ describe('responses page API', () => {
     assert.match(String(csv.headers['content-disposition']), /attachment; filename="admissions-\d{4}-\d{2}-\d{2}\.csv"/);
     const lines = csv.body.replace(/^﻿/, '').split('\r\n');
     assert.equal(lines.length, 4);
-    assert.match(lines[0]!, /"Submitted at","Source","Campaign","Website","Name","Course","Score","Note"/);
+    assert.match(lines[0]!, /"Submitted at","Source","Campaign","Website","Lead status","Assigned to","Name","Course","Score","Note"/);
     assert.match(lines[1]!, /"'=HYPERLINK/, 'formula injection neutralized');
 
     const cols = await auth('POST', '/api/responses/export', { query: { formId: a.id, filters: { course: { op: 'in', values: ['MBA'] } } }, columns: ['course', 'name'] });
     const cl = cols.body.replace(/^﻿/, '').split('\r\n');
     assert.equal(cl.length, 2);
-    assert.match(cl[0]!, /"Website","Course","Name","Page URL"/);
+    assert.match(cl[0]!, /"Website","Lead status","Assigned to","Course","Name","Page URL"/);
 
     const all = await auth('POST', '/api/responses/export', { query: {}, format: 'csv' });
     assert.match(all.body, /"Form"/);

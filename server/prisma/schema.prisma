@@ -28,6 +28,7 @@ model User {
   sessions          Session[]
   memberships       Membership[]
   authTokens        AuthToken[]
+  assignedLeads     Submission[]
 }
 
 /// A customer company (tenant). Every form, domain, response and webhook belongs to exactly one.
@@ -44,6 +45,7 @@ model Organization {
   invites   Invite[]
   forms     Form[]
   domains   Domain[]
+  contacts  Contact[]
 }
 
 /// Roles are defined by each company. The owner role (key = owner) always has every permission and cannot be edited.
@@ -139,10 +141,13 @@ model AuditLog {
   /// JSON object with action details
   meta       String   @default("{}")
   ip         String?
+  /// Browser / device that made the request
+  userAgent  String?
   createdAt  DateTime @default(now())
 
   @@index([orgId, createdAt])
   @@index([createdAt])
+  @@index([actorId, createdAt])
 }
 
 model Domain {
@@ -198,6 +203,7 @@ model Form {
   submissions    Submission[]
   submissionKeys SubmissionKey[]
   webhooks       Webhook[]
+  dailyStats     FormDailyStat[]
 
   @@index([orgId])
 }
@@ -221,7 +227,29 @@ model Submission {
   createdAt     DateTime        @default(now())
   keys          SubmissionKey[]
 
+  // ---- CRM: every submission is a lead ----
+  /// new | contacted | interested | converted | lost
+  status          String         @default("new")
+  statusChangedAt DateTime?
+  convertedAt     DateTime?
+  assigneeId      String?
+  assignee        User?          @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+  contactId       String?
+  contact         Contact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  /// Picked from the form's fields, for search and display
+  leadName        String?
+  leadEmail       String?
+  leadPhone       String?
+  /// Earliest open follow-up, kept in sync for sorting and filtering
+  nextFollowUpAt  DateTime?
+  activities      LeadActivity[]
+  followUps       FollowUp[]
+
   @@index([formId, createdAt])
+  @@index([formId, status])
+  @@index([assigneeId])
+  @@index([contactId])
+  @@index([nextFollowUpAt])
   @@index([formId, source])
   @@index([formId, originHost])
   @@index([createdAt])
@@ -311,4 +339,73 @@ model WebhookDelivery {
   @@index([formId, createdAt])
   @@index([submissionId])
   @@index([completedAt])
+}
+
+/// A person, de-duplicated per company by email (or phone when there is no email). Their leads are their submissions.
+model Contact {
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name        String       @default("")
+  email       String?
+  phone       String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  submissions Submission[]
+
+  @@unique([orgId, email])
+  @@unique([orgId, phone])
+  @@index([orgId, updatedAt])
+}
+
+/// Lead timeline: notes, calls, status changes, assignments, follow-ups.
+model LeadActivity {
+  id           String     @id @default(cuid())
+  orgId        String
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  userId       String?
+  userName     String     @default("")
+  /// created | note | call | email | meeting | whatsapp | status | assigned | followup_added | followup_done
+  type         String
+  body         String     @default("")
+  meta         String     @default("{}")
+  createdAt    DateTime   @default(now())
+
+  @@index([submissionId, createdAt])
+  @@index([orgId, createdAt])
+}
+
+model FollowUp {
+  id           String     @id @default(cuid())
+  orgId        String
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  assigneeId   String?
+  dueAt        DateTime
+  note         String     @default("")
+  doneAt       DateTime?
+  doneById     String?
+  createdById  String?
+  /// When the reminder email went out
+  remindedAt   DateTime?
+  createdAt    DateTime   @default(now())
+
+  @@index([orgId, doneAt, dueAt])
+  @@index([assigneeId, doneAt, dueAt])
+  @@index([submissionId])
+}
+
+/// Widget loads and form starts per form per day (in APP_TIMEZONE). Submissions are counted from Submission itself.
+model FormDailyStat {
+  id     String @id @default(cuid())
+  formId String
+  form   Form   @relation(fields: [formId], references: [id], onDelete: Cascade)
+  /// YYYY-MM-DD
+  day    String
+  views  Int    @default(0)
+  starts Int    @default(0)
+
+  @@unique([formId, day])
+  @@index([day])
 }

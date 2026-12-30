@@ -123,11 +123,13 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!user) {
       dummyHash ??= hashPassword('timing-equalizer-password');
       await verifyPassword(body.password, await dummyHash);
+      await audit(req, 'auth.login_failed', { orgId: null, actorEmail: body.email, meta: { reason: 'unknown email' } });
       throw new HttpError(401, 'Invalid email or password');
     }
     const lockedFor = user.lockedUntil ? user.lockedUntil.getTime() - Date.now() : 0;
     if (lockedFor > 0) {
       const mins = Math.ceil(lockedFor / 60_000);
+      await audit(req, 'auth.login_blocked', { orgId: null, actor: { id: user.id, email: user.email }, meta: { reason: 'account locked' } });
       throw new HttpError(429, `Too many failed attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}, or reset your password.`);
     }
     if (!(await verifyPassword(body.password, user.passwordHash))) {
@@ -141,10 +143,14 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         runInBackground(() => sendAccountLockedEmail(user.email, config.LOGIN_LOCK_MINUTES), (err) => req.log.error(err));
         throw new HttpError(429, `Too many failed attempts. Your account is locked for ${config.LOGIN_LOCK_MINUTES} minutes.`);
       }
+      await audit(req, 'auth.login_failed', { orgId: null, actor: { id: user.id, email: user.email }, meta: { reason: 'wrong password', attempt: updated.failedLogins } });
       throw new HttpError(401, 'Invalid email or password');
     }
     // Checked only after the password, so a wrong password never reveals that an account is disabled.
-    if (user.status !== 'active') throw new HttpError(403, 'This account has been disabled. Contact your administrator.');
+    if (user.status !== 'active') {
+      await audit(req, 'auth.login_blocked', { orgId: null, actor: { id: user.id, email: user.email }, meta: { reason: 'account disabled' } });
+      throw new HttpError(403, 'This account has been disabled. Contact your administrator.');
+    }
 
     await prisma.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
     await destroySession(req, reply); // drop any session this browser already had
@@ -154,6 +160,9 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post('/logout', async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    const session = token ? await prisma.session.findUnique({ where: { tokenHash: sha256(token) }, include: { user: { select: { id: true, email: true } } } }) : null;
+    if (session) await audit(req, 'auth.logout', { orgId: null, actor: session.user });
     await destroySession(req, reply);
     return reply.status(204).send();
   });
@@ -167,6 +176,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!m) throw new HttpError(404, 'Company not found');
     if (m.org.status !== 'active') throw new HttpError(403, `${m.org.name} is suspended`);
     await prisma.session.update({ where: { id: ctx.sessionId }, data: { orgId } });
+    await audit(req, 'auth.company_switched', { orgId, meta: { from: ctx.org?.name ?? null, to: m.org.name } });
     await requireAuth(req);
     return mePayload(authContext(req));
   });
@@ -176,6 +186,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post('/forgot-password', { config: emailLimit }, async (req) => {
     const body = z.object({ email }).parse(req.body);
     const user = await prisma.user.findUnique({ where: { email: body.email } });
+    await audit(req, 'auth.reset_requested', { orgId: null, actor: user ? { id: user.id, email: user.email } : undefined, actorEmail: body.email, meta: user ? {} : { reason: 'unknown email' } });
     if (user && user.status === 'active') {
       // Token creation and sending happen off the request, so the response time doesn't reveal whether the account exists.
       runInBackground(async () => sendPasswordResetEmail(user.email, await issueAuthToken(user.id, 'password_reset')), (err) => req.log.error(err));
@@ -207,7 +218,8 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const { token } = tokenParam.parse(req.body);
     const userId = await consumeAuthToken(token, 'email_verify');
     if (!userId) throw new HttpError(400, 'This confirmation link is invalid or has expired.');
-    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+    const verified = await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() }, select: { id: true, email: true } });
+    await audit(req, 'auth.email_verified', { orgId: null, actor: verified });
     return { ok: true };
   });
 
@@ -216,6 +228,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (user.emailVerified) return { ok: true, alreadyVerified: true };
     const token = await issueAuthToken(user.id, 'email_verify');
     runInBackground(() => sendVerifyEmail(user.email, token), (err) => req.log.error(err));
+    await audit(req, 'auth.verification_resent', { orgId: null });
     return { ok: true };
   });
 
@@ -225,6 +238,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const body = z.object({ name: personName }).parse(req.body);
     const { user } = authContext(req);
     await prisma.user.update({ where: { id: user.id }, data: { name: body.name } });
+    if (body.name !== user.name) await audit(req, 'auth.profile_updated', { orgId: null, meta: { from: user.name, to: body.name } });
     await requireAuth(req);
     return mePayload(authContext(req));
   });
@@ -257,12 +271,15 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (id === ctx.sessionId) throw new HttpError(400, 'Use "Sign out" to end the current session');
     const res = await prisma.session.deleteMany({ where: { id, userId: ctx.user.id } });
     if (!res.count) throw new HttpError(404, 'Session not found');
+    await audit(req, 'auth.session_revoked', { orgId: null, targetType: 'session', targetId: id });
     return reply.status(204).send();
   });
 
   app.post('/sessions/revoke-others', { preHandler: requireAuth }, async (req) => {
     const ctx = authContext(req);
-    return { signedOut: await revokeSessions(ctx.user.id, ctx.sessionId) };
+    const signedOut = await revokeSessions(ctx.user.id, ctx.sessionId);
+    await audit(req, 'auth.sessions_revoked', { orgId: null, meta: { count: signedOut } });
+    return { signedOut };
   });
 
   // ---- Invitations ----

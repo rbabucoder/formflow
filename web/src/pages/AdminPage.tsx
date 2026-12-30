@@ -5,13 +5,14 @@ import { useAuth } from '../auth';
 import { CopyButton } from '../components/CopyButton';
 import { timeAgo } from '../permissions';
 import type { AdminCompany, AdminCompanyDetail, AdminStats, AdminUser, AuditEntry, Invite, Paged } from '../types';
-import { actionLabel, auditDetail } from './CompanyPage';
+import { actionLabel, auditDetail, deviceLabel } from './CompanyPage';
+import { CompanyDomains } from './DomainsPage';
 
-type Tab = 'companies' | 'users' | 'activity';
+type Tab = 'companies' | 'users';
 
 export function AdminPage() {
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as Tab) || 'companies';
+  const tab: Tab = params.get('tab') === 'users' ? 'users' : 'companies';
   const [stats, setStats] = useState<AdminStats | null>(null);
 
   const loadStats = useCallback(() => {
@@ -49,7 +50,7 @@ export function AdminPage() {
         </div>
       )}
       <div className="tabs">
-        {(['companies', 'users', 'activity'] as Tab[]).map((t) => (
+        {(['companies', 'users'] as Tab[]).map((t) => (
           <button key={t} className={`tab${tab === t ? ' active' : ''}`} onClick={() => setParams({ tab: t })}>
             {t[0]!.toUpperCase() + t.slice(1)}
           </button>
@@ -57,7 +58,6 @@ export function AdminPage() {
       </div>
       {tab === 'companies' && <CompaniesTab onChange={loadStats} />}
       {tab === 'users' && <UsersTab onChange={loadStats} />}
-      {tab === 'activity' && <PlatformActivity />}
     </div>
   );
 }
@@ -303,6 +303,12 @@ function CompanyDrawer({ id, onClose, onChanged }: { id: string; onClose: () => 
                 </div>
               </dl>
 
+              <div className="section-title">Domains</div>
+              <CompanyDomains companyId={c.id} companyName={c.name} />
+
+              <div className="section-title">Activity</div>
+              <ActivityList companyId={c.id} compact />
+
               <div className="section-title">Members ({c.members.length})</div>
               {c.members.length === 0 && <p className="muted small">Nobody has joined yet.</p>}
               <table className="table">
@@ -546,24 +552,32 @@ function UserActions({ user: u, onAct }: { user: AdminUser; onAct: (fn: () => Pr
   );
 }
 
-function PlatformActivity() {
+/** Activity log for the whole platform, or for one company when companyId is given (the company drawer). */
+function ActivityList({ companyId, compact = false }: { companyId?: string; compact?: boolean }) {
   const [data, setData] = useState<Paged<AuditEntry> | null>(null);
   const [scope, setScope] = useState<'platform' | 'all'>('platform');
   const [page, setPage] = useState(1);
+  const [actor, setActor] = useState('');
+  const [action, setAction] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api
-      .adminAudit({ page, scope })
-      .then(setData)
-      .catch((e) => setError(errorMessage(e)));
-  }, [page, scope]);
+    const t = setTimeout(() => {
+      api
+        .adminAudit({ page, scope, companyId, actor: actor.trim() || undefined, action: action || undefined, pageSize: compact ? 20 : undefined })
+        .then(setData)
+        .catch((e) => setError(errorMessage(e)));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [page, scope, companyId, compact, actor, action]);
+  const showCompany = !companyId && scope === 'all';
 
   return (
     <>
       {error && <div className="alert alert-error">{error}</div>}
-      <div className="card no-pad">
-        <div className="toolbar-row card-pad">
+      <div className={compact ? '' : 'card no-pad'}>
+        <div className={compact ? 'toolbar-row' : 'toolbar-row card-pad'}>
+          {!companyId && (
           <div className="seg">
             <button className={scope === 'platform' ? 'on' : ''} onClick={() => (setScope('platform'), setPage(1))}>
               Platform & sign-ins
@@ -572,16 +586,36 @@ function PlatformActivity() {
               Everything
             </button>
           </div>
+          )}
+          <input className="input input-sm" placeholder="Filter by person (email)" value={actor} onChange={(e) => (setActor(e.target.value), setPage(1))} />
+          <select className="input input-sm" value={action} onChange={(e) => (setAction(e.target.value), setPage(1))}>
+            <option value="">All activity</option>
+            <option value="auth.">Sign-ins & accounts</option>
+            <option value="auth.login_failed">Failed sign-ins</option>
+            <option value="admin.">Platform admin actions</option>
+            <option value="access.">Access denied</option>
+            <option value="responses.viewed">Responses viewed</option>
+            <option value="responses.exported">Responses exported</option>
+            <option value="form">Forms</option>
+            <option value="member">Members</option>
+            <option value="role">Roles</option>
+            <option value="domain">Domains</option>
+            <option value="webhook">Webhooks</option>
+          </select>
+          <span className="grow" />
+          {data && <span className="muted small">{data.total.toLocaleString()} entries</span>}
         </div>
-        {data && (
+        {data && data.items.length === 0 && <p className="muted small">Nothing recorded yet.</p>}
+        {data && data.items.length > 0 && (
           <table className="table">
             <thead>
               <tr>
                 <th>When</th>
+                {showCompany && <th>Company</th>}
                 <th>Who</th>
                 <th>What</th>
                 <th>Details</th>
-                <th>IP</th>
+                <th>IP / device</th>
               </tr>
             </thead>
             <tbody>
@@ -590,10 +624,14 @@ function PlatformActivity() {
                   <td className="small nowrap" title={new Date(e.createdAt).toLocaleString()}>
                     {timeAgo(e.createdAt)}
                   </td>
+                  {showCompany && <td className="small">{e.company ?? (e.orgId ? <span className="muted">deleted</span> : <span className="muted">platform</span>)}</td>}
                   <td className="small">{e.actorEmail}</td>
                   <td className="small strong">{actionLabel(e.action.replace(/^admin\./, 'admin: '))}</td>
                   <td className="small muted">{auditDetail(e)}</td>
-                  <td className="small muted mono">{e.ip}</td>
+                  <td className="small muted nowrap" title={e.userAgent ?? undefined}>
+                    <span className="mono">{e.ip}</span>
+                    {e.userAgent && <div>{deviceLabel(e.userAgent)}</div>}
+                  </td>
                 </tr>
               ))}
             </tbody>

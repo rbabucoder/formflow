@@ -29,6 +29,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     user: AuthUser | null;
     auth: AuthContext | null;
+    /** True once this request wrote an activity-log entry, so the catch-all hook doesn't add a second one. */
+    audited: boolean;
   }
 }
 
@@ -182,20 +184,30 @@ export async function requirePlatformAdmin(req: FastifyRequest): Promise<void> {
 export async function audit(
   req: FastifyRequest,
   action: string,
-  opts: { orgId?: string | null; targetType?: string; targetId?: string; meta?: Record<string, unknown>; actor?: { id: string; email: string } } = {},
+  opts: {
+    orgId?: string | null;
+    targetType?: string;
+    targetId?: string;
+    meta?: Record<string, unknown>;
+    actor?: { id: string; email: string };
+    /** For attempts by someone who isn't signed in (e.g. a failed sign-in): the email they typed. */
+    actorEmail?: string;
+  } = {},
 ): Promise<void> {
   const actor = opts.actor ?? req.auth?.user;
+  req.audited = true;
   try {
     await prisma.auditLog.create({
       data: {
         orgId: opts.orgId === undefined ? (req.auth?.org?.id ?? null) : opts.orgId,
         actorId: actor?.id ?? null,
-        actorEmail: actor?.email ?? 'system',
+        actorEmail: actor?.email ?? opts.actorEmail?.slice(0, 254) ?? 'system',
         action,
         targetType: opts.targetType ?? null,
         targetId: opts.targetId ?? null,
         meta: JSON.stringify(opts.meta ?? {}),
         ip: clientIp(req),
+        userAgent: req.headers['user-agent']?.slice(0, 300) ?? null,
       },
     });
   } catch (err) {

@@ -34,7 +34,7 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
 
   app.post('/query', { preHandler: can('responses.view') }, async (req) => {
     const q = responsesQuerySchema.parse(req.body ?? {});
-    const res = await runResponsesQuery(orgIdOf(req), q);
+    const res = await runResponsesQuery(orgIdOf(req), q, { userId: req.auth!.user.id });
     return { ...res, page: q.page, pageSize: q.pageSize };
   });
 
@@ -61,7 +61,7 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
   app.post('/export', { preHandler: can('responses.export'), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const body = exportSchema.parse(req.body ?? {});
     const orgId = orgIdOf(req);
-    const { items, fields, truncated } = await runResponsesQuery(orgId, body.query, { all: true, ids: body.ids });
+    const { items, fields, truncated } = await runResponsesQuery(orgId, body.query, { all: true, ids: body.ids, userId: req.auth!.user.id });
 
     // Column set: one form → its fields; all forms → union of every involved form's fields (by id, first label wins).
     let cols: FormField[];
@@ -96,6 +96,8 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
         source: i.source,
         campaign: i.campaign,
         website: i.originHost,
+        status: i.status,
+        assignedTo: i.assignee,
         data: Object.fromEntries(cols.filter((c) => c.id in i.data).map((c) => [c.id, i.data[c.id]])),
         meta: i.meta,
       }));
@@ -106,13 +108,15 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const multi = !fields;
-    const header = ['Submitted at', ...(multi ? ['Form'] : []), 'Source', 'Campaign', 'Website', ...cols.map((c) => c.label), 'Page URL', 'Referrer'];
+    const header = ['Submitted at', ...(multi ? ['Form'] : []), 'Source', 'Campaign', 'Website', 'Lead status', 'Assigned to', ...cols.map((c) => c.label), 'Page URL', 'Referrer'];
     const rows = items.map((i) => [
       i.createdAt.toISOString(),
       ...(multi ? [i.formName] : []),
       i.source,
       i.campaign ?? '',
       i.originHost,
+      i.status,
+      i.assignee ?? '',
       ...cols.map((c) => fmtValue(i.data[c.id])),
       i.meta.pageUrl ?? '',
       i.meta.referrer ?? '',
@@ -140,6 +144,7 @@ export const responseRoutes: FastifyPluginAsync = async (app) => {
     await notifyByForm(subs, async (form, list) => {
       queued += await enqueueSubmissionEvent('submission.created', form, list, { manual: true });
     });
+    await audit(req, 'responses.webhook_resent', { meta: { count: subs.length, queued } });
     return { queued, responses: subs.length };
   });
 };

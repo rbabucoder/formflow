@@ -167,6 +167,7 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
     const { id: wid } = idParam.parse(req.params);
     const wh = await ownedWebhook(orgIdOf(req), wid);
     const d = await sendTestPing(wh, wh.form);
+    await audit(req, 'webhook.tested', { targetType: 'webhook', targetId: wid, meta: { url: wh.url, status: d.status } });
     return { delivery: serializeDelivery({ ...d, webhook: wh }, true) };
   });
 
@@ -213,6 +214,7 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
     const d = await ownedDelivery(orgIdOf(req), did);
     if (d.status === 'pending' || d.status === 'retrying') throw new HttpError(409, 'This delivery is still being retried');
     const copy = await redeliver(d);
+    await audit(req, 'webhook.redelivered', { targetType: 'webhook', targetId: d.webhookId, meta: { url: d.webhook.url, delivery: did } });
     return reply.status(202).send({ delivery: serializeDelivery({ ...copy, webhook: d.webhook }) });
   });
 
@@ -232,6 +234,7 @@ export const webhookRoutes: FastifyPluginAsync = async (app) => {
       take: 500,
     });
     for (const d of failed) await redeliver(d);
+    await audit(req, 'webhook.retried_failed', { targetType: body.webhookId ? 'webhook' : undefined, targetId: body.webhookId, meta: { count: failed.length } });
     return { queued: failed.length };
   });
 };

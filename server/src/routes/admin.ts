@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { audit, authContext, requireAuth, requirePlatformAdmin, revokeSessions } from '../auth.js';
@@ -7,6 +8,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { issueInvite } from '../lib/invites.js';
 import { OWNER_ROLE_KEY } from '../lib/permissions.js';
 import { createOrganization } from '../lib/tenancy.js';
+import { AUDIT_CATEGORIES, AUDIT_CATEGORY_KEYS, categoryWhere } from '../lib/auditCategories.js';
 
 const idParam = z.object({ id: z.string().min(1).max(50) });
 const email = z.string().trim().toLowerCase().pipe(z.email('Enter a valid email').max(254));
@@ -244,24 +246,70 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
+  /** Filters shared by the log list and its per-category counts. */
+  const auditFilters = z.object({
+    scope: z.enum(['platform', 'all']).default('platform'),
+    actor: z.string().max(254).optional(),
+    action: z.string().max(60).optional(),
+    /** One company's activity. Overrides scope. */
+    companyId: z.string().min(1).max(64).optional(),
+    from: z.iso.datetime().optional(),
+    to: z.iso.datetime().optional(),
+  });
+
+  function auditWhere(q: z.infer<typeof auditFilters>): Prisma.AuditLogWhereInput {
+    return {
+      ...(q.companyId ? { orgId: q.companyId } : q.scope === 'platform' ? { orgId: null } : {}),
+      ...(q.actor ? { actorEmail: { contains: q.actor.trim().toLowerCase() } } : {}),
+      ...(q.action ? { action: { startsWith: q.action } } : {}),
+      ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) } } : {}),
+    };
+  }
+
+  /** How many entries each category has under the current filters (category itself ignored). */
+  app.get('/audit/summary', async (req) => {
+    const base = auditWhere(auditFilters.parse(req.query));
+    const [total, ...counts] = await Promise.all([
+      prisma.auditLog.count({ where: base }),
+      ...AUDIT_CATEGORIES.map((c) => prisma.auditLog.count({ where: { AND: [base, categoryWhere(c.key)] } })),
+    ]);
+    return { total, categories: AUDIT_CATEGORIES.map((c, i) => ({ key: c.key, label: c.label, count: counts[i]! })) };
+  });
+
   app.get('/audit', async (req) => {
-    const q = z
-      .object({
+    const q = auditFilters
+      .extend({
         page: z.coerce.number().int().min(1).max(10_000).default(1),
         pageSize: z.coerce.number().int().min(10).max(100).default(50),
-        scope: z.enum(['platform', 'all']).default('platform'),
+        category: z.enum(AUDIT_CATEGORY_KEYS).optional(),
       })
       .parse(req.query);
-    const where = q.scope === 'platform' ? { orgId: null } : {};
+    const where: Prisma.AuditLogWhereInput = q.category ? { AND: [auditWhere(q), categoryWhere(q.category)] } : auditWhere(q);
     const [total, rows] = await Promise.all([
       prisma.auditLog.count({ where }),
       prisma.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
     ]);
+    const orgIds = [...new Set(rows.map((r) => r.orgId).filter((id): id is string => !!id))];
+    const orgs = orgIds.length ? await prisma.organization.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } }) : [];
+    const orgName = new Map(orgs.map((o) => [o.id, o.name]));
     return {
       total,
       page: q.page,
       pageSize: q.pageSize,
-      items: rows.map((r) => ({ id: r.id, orgId: r.orgId, action: r.action, actorEmail: r.actorEmail, targetType: r.targetType, targetId: r.targetId, meta: JSON.parse(r.meta) as unknown, ip: r.ip, createdAt: r.createdAt })),
+      items: rows.map((r) => ({
+        id: r.id,
+        orgId: r.orgId,
+        // Deleted companies keep their log entries; their name is in the entry's meta when it was recorded.
+        company: r.orgId ? (orgName.get(r.orgId) ?? null) : null,
+        action: r.action,
+        actorEmail: r.actorEmail,
+        targetType: r.targetType,
+        targetId: r.targetId,
+        meta: JSON.parse(r.meta) as unknown,
+        ip: r.ip,
+        userAgent: r.userAgent,
+        createdAt: r.createdAt,
+      })),
     };
   });
 };

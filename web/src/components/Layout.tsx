@@ -1,20 +1,45 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, NavLink, Outlet, useNavigate } from 'react-router';
 import { api, errorMessage } from '../api';
 import { homePath, useAuth } from '../auth';
 import type { Permission } from '../types';
 
-const WORK_NAV: { to: string; label: string; permission: Permission }[] = [
-  { to: '/forms', label: 'Forms', permission: 'forms.view' },
-  { to: '/responses', label: 'Responses', permission: 'responses.view' },
-  { to: '/webhooks', label: 'Webhooks', permission: 'webhooks.view' },
-  { to: '/domains', label: 'Domains', permission: 'domains.view' },
+const WORK_NAV: { to: string; label: string; permission: Permission; badge?: boolean }[] = [
+  { to: '/dashboard', label: 'Dashboard', permission: 'analytics.view' },
+  { to: '/leads', label: 'Leads', permission: 'responses.view' },
+  { to: '/follow-ups', label: 'Follow-ups', permission: 'responses.view', badge: true },
+  { to: '/customers', label: 'Customers', permission: 'responses.view' },
+  { to: '/responses', label: 'All entries', permission: 'responses.view' },
 ];
+
+const BUILD_NAV: { to: string; label: string; permission: Permission }[] = [
+  { to: '/forms', label: 'Forms', permission: 'forms.view' },
+  { to: '/analytics/forms', label: 'Form analytics', permission: 'analytics.view' },
+  { to: '/reports', label: 'Reports', permission: 'analytics.view' },
+  { to: '/webhooks', label: 'Webhooks', permission: 'webhooks.view' },
+];
+
+/** My overdue + due-today follow-ups, refreshed every 2 minutes. */
+function useFollowUpBadge(enabled: boolean, orgId: string | undefined) {
+  const [count, setCount] = useState(0);
+  const [overdue, setOverdue] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const load = () =>
+      api
+        .followUpSummary()
+        .then((s) => (setCount(s.overdue + s.today), setOverdue(s.overdue)))
+        .catch(() => undefined);
+    load();
+    const t = window.setInterval(load, 120_000);
+    return () => window.clearInterval(t);
+  }, [enabled, orgId]);
+  return { count, overdue };
+}
 
 const COMPANY_NAV: { to: string; label: string; permission?: Permission }[] = [
   { to: '/team', label: 'Team', permission: 'team.view' },
   { to: '/roles', label: 'Roles', permission: 'team.view' },
-  { to: '/activity', label: 'Activity log', permission: 'audit.view' },
   { to: '/company', label: 'Company settings' },
 ];
 
@@ -97,12 +122,14 @@ function VerifyBanner() {
 export function Layout() {
   const { me, logout, can } = useAuth();
   const navigate = useNavigate();
+  const badge = useFollowUpBadge(!!me?.org && can('responses.view'), me?.org?.id);
   if (!me) return null;
   // Platform admins without a company still get the admin area.
   const inAdminOnly = !me.org;
   if (inAdminOnly && !me.user.isPlatformAdmin) return <Navigate to="/no-company" replace />;
 
   const work = WORK_NAV.filter((n) => can(n.permission));
+  const build = BUILD_NAV.filter((n) => can(n.permission));
   const company = COMPANY_NAV.filter((n) => !n.permission || can(n.permission));
 
   return (
@@ -118,9 +145,26 @@ export function Layout() {
             {work.map((n) => (
               <NavLink key={n.to} to={n.to}>
                 {n.label}
+                {n.badge && badge.count > 0 && (
+                  <span className={`nav-badge${badge.overdue ? ' alert' : ''}`} title={`${badge.overdue} overdue, ${badge.count - badge.overdue} due today`}>
+                    {badge.count}
+                  </span>
+                )}
               </NavLink>
             ))}
           </nav>
+        )}
+        {me.org && build.length > 0 && (
+          <>
+            <div className="nav-heading">Forms</div>
+            <nav className="nav">
+              {build.map((n) => (
+                <NavLink key={n.to} to={n.to}>
+                  {n.label}
+                </NavLink>
+              ))}
+            </nav>
+          </>
         )}
         {me.org && (
           <>
@@ -138,7 +182,10 @@ export function Layout() {
           <>
             <div className="nav-heading">Platform</div>
             <nav className="nav">
-              <NavLink to="/admin">Platform admin</NavLink>
+              <NavLink to="/admin" end>
+                Platform admin
+              </NavLink>
+              <NavLink to="/admin/logs">Activity logs</NavLink>
             </nav>
           </>
         )}

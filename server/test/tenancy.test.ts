@@ -120,11 +120,21 @@ describe('companies and tenant isolation', () => {
     assert.equal((await call('GET', '/api/company/members', b)).json().items.length, 1);
   });
 
-  test('changes are recorded in the activity log', async () => {
-    const log = (await call('GET', '/api/company/audit', a)).json();
-    assert.ok(log.items.some((i: { action: string }) => i.action === 'form.created'));
-    assert.ok(log.items.some((i: { action: string }) => i.action === 'company.created'));
-    assert.ok(!log.items.some((i: { meta: { name?: string } }) => i.meta.name === 'Beta College'), 'no other company in the log');
+  test('changes are recorded in the activity log, which only the platform admin can read', async () => {
+    assert.equal((await call('GET', '/api/company/audit', a)).statusCode, 404, 'companies have no activity-log API');
+    assert.equal((await call('GET', '/api/admin/audit', a)).statusCode, 403, 'company owners are not platform admins');
+    const orgA = (await call('GET', '/api/auth/me', a)).json().org.id as string;
+    const items = await prisma.auditLog.findMany({ where: { orgId: orgA } });
+    assert.ok(items.some((i) => i.action === 'form.created'));
+    assert.ok(items.some((i) => i.action === 'company.created'));
+    assert.ok(!items.some((i) => i.meta.includes('Beta College')), 'no other company in the log');
+  });
+
+  test('only the platform admin can add or verify a company domain', async () => {
+    const orgA = (await call('GET', '/api/auth/me', a)).json().org.id as string;
+    assert.equal((await call('POST', '/api/domains', a, { hostname: 'alpha.example' })).statusCode, 404, 'no company route to add domains');
+    assert.equal((await call('POST', `/api/admin/companies/${orgA}/domains`, a, { hostname: 'alpha.example' })).statusCode, 403, 'the owner is not a platform admin');
+    assert.equal((await call('GET', '/api/domains', a)).statusCode, 200, 'the company can still see its domains');
   });
 });
 
@@ -179,7 +189,6 @@ describe('roles and permissions', () => {
       ['GET', '/api/company/members'],
       ['POST', '/api/company/invites', { email: 'x@example.com', roleId: 'x' }],
       ['POST', '/api/company/roles', { name: 'x', permissions: ['forms.view'] }],
-      ['GET', '/api/company/audit'],
       ['PATCH', '/api/company', { name: 'Hacked' }],
       ['GET', '/api/admin/stats'],
     ];

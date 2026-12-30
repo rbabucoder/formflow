@@ -41,6 +41,18 @@ const schema = z.object({
   MAIL_FROM: z.string().default('FormFlow <no-reply@formflow.local>'),
   /** Where the dashboard is reachable (links in emails). Defaults to PUBLIC_URL, or the Vite dev server in development. */
   DASHBOARD_URL: z.url().optional(),
+  /** Timezone for analytics days/weeks/months and follow-up "today". */
+  APP_TIMEZONE: z
+    .string()
+    .default('Asia/Kolkata')
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'APP_TIMEZONE must be an IANA timezone, e.g. Asia/Kolkata'),
 });
 
 const parsed = schema.safeParse(process.env);

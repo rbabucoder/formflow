@@ -12,6 +12,8 @@ import { flushWebhooks } from '../src/lib/webhooks.js';
 const run = Date.now().toString(36);
 let app: FastifyInstance;
 let cookie = '';
+/** Domains are managed by the platform admin, per company. */
+let domainsUrl = '';
 
 const networkOff = async (): Promise<SafeResponse> => {
   throw new FetchError('network disabled in tests');
@@ -52,6 +54,9 @@ before(async () => {
   assert.equal(res.statusCode, 201, res.body);
   const raw = res.headers['set-cookie'];
   cookie = String(Array.isArray(raw) ? raw[0] : raw).split(';')[0]!;
+  const me = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).json();
+  await prisma.user.update({ where: { id: me.user.id }, data: { isPlatformAdmin: true } });
+  domainsUrl = `/api/admin/companies/${me.org.id}/domains`;
 });
 after(async () => {
   await app.close();
@@ -161,7 +166,7 @@ describe('features', () => {
 
   test('add domains for each verification method', async () => {
     for (const host of [`meta-${run}.example`, `file-${run}.example`, `redir-${run}.example`]) {
-      const res = await call('POST', '/api/domains', { hostname: host });
+      const res = await call('POST', domainsUrl, { hostname: host });
       assert.equal(res.statusCode, 201, res.body);
       const d = res.json().domain;
       domainIds[host] = d.id;
@@ -177,7 +182,7 @@ describe('features', () => {
     mockFetch((req) =>
       req.url === `https://${host}/` ? ok(req.url, `<html><head><meta name="formflow-site-verification" content="${tokens[host]}"></head></html>`) : undefined,
     );
-    const res = await call('POST', `/api/domains/${domainIds[host]}/verify`);
+    const res = await call('POST', `${domainsUrl}/${domainIds[host]}/verify`);
     assert.equal(res.statusCode, 200, res.body);
     assert.equal(res.json().domain.method, 'meta');
     assert.equal(res.json().domain.status, 'verified');
@@ -193,7 +198,7 @@ describe('features', () => {
       if (req.url === `https://www.${host}${path}`) return ok(req.url, `formflow-verify=${tokens[host]}\n`);
       return undefined;
     });
-    const res = await call('POST', `/api/domains/${domainIds[host]}/verify`, { method: 'file' });
+    const res = await call('POST', `${domainsUrl}/${domainIds[host]}/verify`, { method: 'file' });
     assert.equal(res.statusCode, 200, res.body);
     assert.equal(res.json().domain.method, 'file');
   });
@@ -203,7 +208,7 @@ describe('features', () => {
     mockFetch((req) =>
       req.url.startsWith(`https://${host}/`) ? ok(req.url, '', 302, { location: `https://attacker.example/proof.txt` }) : ok(req.url, `formflow-verify=${tokens[host]}`),
     );
-    const res = await call('POST', `/api/domains/${domainIds[host]}/verify`, { method: 'file' });
+    const res = await call('POST', `${domainsUrl}/${domainIds[host]}/verify`, { method: 'file' });
     assert.equal(res.statusCode, 422);
     assert.match(res.json().details.checks[0].detail, /different site/);
   });
@@ -212,7 +217,7 @@ describe('features', () => {
     const host = `meta-${run}.example`;
     const get = (origin: string) => call('GET', `/api/public/forms/${formKey}`, undefined, { origin });
     assert.equal((await get(`https://www.${host}`)).statusCode, 200);
-    const patch = await call('PATCH', `/api/domains/${domainIds[host]}`, { includeSubdomains: false });
+    const patch = await call('PATCH', `${domainsUrl}/${domainIds[host]}`, { includeSubdomains: false });
     assert.equal(patch.json().domain.includeSubdomains, false);
     assert.equal((await get(`https://www.${host}`)).statusCode, 403);
     assert.equal((await get(`https://${host}`)).statusCode, 200);

@@ -283,32 +283,5 @@ export const companyRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(204).send();
   });
 
-  // ---- Activity log ----
-
-  app.get('/audit', { preHandler: can('audit.view') }, async (req) => {
-    const org = currentOrg(req);
-    const q = z
-      .object({
-        page: z.coerce.number().int().min(1).max(10_000).default(1),
-        pageSize: z.coerce.number().int().min(10).max(100).default(50),
-        action: z.string().max(60).optional(),
-        actor: z.string().max(254).optional(),
-      })
-      .parse(req.query);
-    const where = {
-      orgId: org.id,
-      ...(q.action ? { action: { startsWith: q.action } } : {}),
-      ...(q.actor ? { actorEmail: { contains: q.actor.toLowerCase() } } : {}),
-    };
-    const [total, rows] = await Promise.all([
-      prisma.auditLog.count({ where }),
-      prisma.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
-    ]);
-    return {
-      total,
-      page: q.page,
-      pageSize: q.pageSize,
-      items: rows.map((r) => ({ id: r.id, action: r.action, actorEmail: r.actorEmail, targetType: r.targetType, targetId: r.targetId, meta: JSON.parse(r.meta) as unknown, ip: r.ip, createdAt: r.createdAt })),
-    };
-  });
+  // The activity log is visible to the platform admin only (GET /api/admin/audit?companyId=...).
 };

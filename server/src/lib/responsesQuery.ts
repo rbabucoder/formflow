@@ -32,6 +32,8 @@ export const responsesQuerySchema = z
     campaign: blank(z.string().max(200)),
     website: blank(z.string().max(253)),
     webhook: blank(z.enum(['delivered', 'failed', 'pending', 'none'])),
+    status: blank(z.enum(['new', 'contacted', 'interested', 'converted', 'lost'])),
+    assignee: blank(z.string().max(64)),
     filters: z
       .record(z.string().regex(FIELD_ID, 'Invalid field id'), fieldFilterSchema)
       .default({})
@@ -54,7 +56,7 @@ export const responsesQuerySchema = z
   });
 export type ResponsesQuery = z.infer<typeof responsesQuerySchema>;
 
-function buildWhere(orgId: string, q: ResponsesQuery, ids?: string[]): Prisma.SubmissionWhereInput {
+function buildWhere(orgId: string, q: ResponsesQuery, ids?: string[], userId?: string): Prisma.SubmissionWhereInput {
   const createdAt: Prisma.DateTimeFilter = {};
   if (q.from) createdAt.gte = new Date(q.from);
   if (q.to) createdAt.lte = new Date(q.to);
@@ -66,7 +68,11 @@ function buildWhere(orgId: string, q: ResponsesQuery, ids?: string[]): Prisma.Su
     ...(q.campaign ? { utmCampaign: q.campaign } : {}),
     ...(q.website ? { originHost: q.website } : {}),
     ...(q.webhook ? { webhookStatus: q.webhook === 'none' ? null : q.webhook } : {}),
-    ...(q.q ? { data: { contains: q.q } } : {}),
+    ...(q.status ? { status: q.status } : {}),
+    ...(q.assignee ? { assigneeId: q.assignee === 'none' ? null : q.assignee === 'me' ? (userId ?? '-') : q.assignee } : {}),
+    ...(q.q
+      ? { OR: [{ data: { contains: q.q } }, { leadName: { contains: q.q } }, { leadEmail: { contains: q.q.toLowerCase() } }] }
+      : {}),
     ...(ids ? { id: { in: ids } } : {}),
   };
 }
@@ -143,6 +149,8 @@ export interface ResponseItem {
   originHost: string;
   webhookStatus: string | null;
   webhookError: string | null;
+  status: string;
+  assignee: string | null;
   createdAt: Date;
 }
 
@@ -151,7 +159,7 @@ export interface ResponseItem {
  * Filters/sorts on values inside a form's JSON data need the rows in memory: those scan up to SCAN_LIMIT
  * rows of the already-narrowed result and report `truncated` if there were more.
  */
-export async function runResponsesQuery(orgId: string, q: ResponsesQuery, opts: { all?: boolean; ids?: string[] } = {}) {
+export async function runResponsesQuery(orgId: string, q: ResponsesQuery, opts: { all?: boolean; ids?: string[]; userId?: string } = {}) {
   let fields: FormField[] | null = null;
   if (q.formId) {
     const form = await prisma.form.findFirst({ where: { id: q.formId, orgId }, select: { fields: true } });
@@ -165,9 +173,9 @@ export async function runResponsesQuery(orgId: string, q: ResponsesQuery, opts: 
   for (const [id] of filterEntries) if (!fields!.some((f) => f.id === id)) throw new HttpError(400, `Unknown field "${id}"`);
   if (fieldSort && !fields!.some((f) => f.id === fieldSort)) throw new HttpError(400, `Unknown field "${fieldSort}"`);
 
-  const where = buildWhere(orgId, q, opts.ids);
+  const where = buildWhere(orgId, q, opts.ids, opts.userId);
   const inMemory = filterEntries.length > 0 || fieldSort !== null;
-  const select = { form: { select: { name: true } } } as const;
+  const select = { form: { select: { name: true } }, assignee: { select: { name: true, email: true } } } as const;
 
   const toItem = (s: Prisma.SubmissionGetPayload<{ include: typeof select }>): ResponseItem => ({
     id: s.id,
@@ -180,6 +188,8 @@ export async function runResponsesQuery(orgId: string, q: ResponsesQuery, opts: 
     originHost: s.originHost,
     webhookStatus: s.webhookStatus,
     webhookError: s.webhookError,
+    status: s.status,
+    assignee: s.assignee ? s.assignee.name || s.assignee.email : null,
     createdAt: s.createdAt,
   });
 

@@ -1,6 +1,7 @@
 import { buildApp } from './app.js';
 import { config } from './config.js';
 import { startCleanupJob } from './lib/cleanup.js';
+import { startReminderJob } from './lib/reminders.js';
 import { startReverifyJob } from './lib/reverify.js';
 import { startWebhookWorker } from './lib/webhooks.js';
 
@@ -16,6 +17,7 @@ try {
 const stopReverify = startReverifyJob(app.log);
 const stopWebhooks = startWebhookWorker(app.log);
 const stopCleanup = startCleanupJob(app.log);
+const stopReminders = startReminderJob(app.log);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
@@ -23,6 +25,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopReverify();
     stopWebhooks();
     stopCleanup();
+    stopReminders();
     await app.close();
     process.exit(0);
   });

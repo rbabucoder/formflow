@@ -353,7 +353,7 @@ export function FormEditorPage() {
             </p>
             {domains.length === 0 && (
               <p className="small">
-                No domains yet. <Link to="/domains">Add and verify a domain</Link> to use this form on your website.
+                No verified domains yet. Ask your FormFlow admin to add and verify your website's domain so this form can run there.
               </p>
             )}
             {domains.map((d) => (

@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, errorMessage, verificationChecks } from '../api';
-import { useAuth } from '../auth';
+import { adminDomainApi, errorMessage, verificationChecks } from '../api';
 import { CopyButton } from '../components/CopyButton';
 import { METHOD_LABELS, type CheckResult, type Domain, type DomainStatus, type VerifyMethod } from '../types';
 
@@ -116,8 +115,9 @@ function CheckList({ checks }: { checks: CheckResult[] }) {
   );
 }
 
-export function DomainsPage() {
-  const canManage = useAuth().can('domains.manage');
+/** A company's domains, managed by the platform admin from the company's page in the admin area. */
+export function CompanyDomains({ companyId, companyName }: { companyId: string; companyName: string }) {
+  const client = adminDomainApi(companyId);
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [hostname, setHostname] = useState('');
   const [includeSubs, setIncludeSubs] = useState(true);
@@ -127,11 +127,11 @@ export function DomainsPage() {
   const [results, setResults] = useState<Record<string, { checks: CheckResult[] | null; message?: string; ok: boolean }>>({});
 
   useEffect(() => {
-    api
-      .listDomains()
+    client
+      .list()
       .then((r) => setDomains(r.domains))
       .catch((e) => setError(errorMessage(e)));
-  }, []);
+  }, [companyId]);
 
   const preview = previewHostname(hostname);
   const replace = (d: Domain) => setDomains((list) => list?.map((x) => (x.id === d.id ? d : x)) ?? null);
@@ -145,7 +145,7 @@ export function DomainsPage() {
     setAdding(true);
     setError('');
     try {
-      const { domain } = await api.addDomain(preview.host, includeSubs);
+      const { domain } = await client.add(preview.host, includeSubs);
       setDomains((d) => [...(d ?? []), domain]);
       setHostname('');
     } catch (err) {
@@ -158,12 +158,12 @@ export function DomainsPage() {
   async function verify(d: Domain) {
     setBusyId(d.id);
     try {
-      const { domain, checks } = await api.verifyDomain(d.id);
+      const { domain, checks } = await client.verify(d.id);
       replace(domain);
       setResults((r) => ({ ...r, [d.id]: { ok: domain.status === 'verified', checks } }));
     } catch (err) {
       setResults((r) => ({ ...r, [d.id]: { ok: false, checks: verificationChecks(err), message: errorMessage(err) } }));
-      api.listDomains().then((r) => setDomains(r.domains)).catch(() => undefined);
+      client.list().then((r) => setDomains(r.domains)).catch(() => undefined);
     } finally {
       setBusyId(null);
     }
@@ -171,16 +171,16 @@ export function DomainsPage() {
 
   async function toggleSubs(d: Domain, value: boolean) {
     try {
-      replace((await api.updateDomain(d.id, { includeSubdomains: value })).domain);
+      replace((await client.update(d.id, { includeSubdomains: value })).domain);
     } catch (err) {
       setError(errorMessage(err));
     }
   }
 
   async function remove(d: Domain) {
-    if (!window.confirm(`Remove ${d.hostname}? Forms will stop working on this site.`)) return;
+    if (!window.confirm(`Remove ${d.hostname} from ${companyName}? Its forms will stop working on this site.`)) return;
     try {
-      await api.deleteDomain(d.id);
+      await client.remove(d.id);
       setDomains((list) => list?.filter((x) => x.id !== d.id) ?? null);
     } catch (err) {
       setError(errorMessage(err));
@@ -188,15 +188,12 @@ export function DomainsPage() {
   }
 
   return (
-    <div className="page">
-      <header className="page-head">
-        <div>
-          <h1>Domains</h1>
-          <p className="muted">Your forms load only on domains you have proven you own. Verify with DNS, a meta tag, or a file.</p>
-        </div>
-      </header>
+    <div>
+      <p className="muted">
+        {companyName}'s forms load only on these domains, once ownership is proven with DNS, a meta tag or a file. Only platform admins can add,
+        verify or remove them.
+      </p>
 
-      {canManage && (
       <form className="card" onSubmit={add} noValidate>
         <div className="inline-form">
           <input
@@ -221,14 +218,13 @@ export function DomainsPage() {
           Also allow subdomains (www, apply, admissions…)
         </label>
       </form>
-      )}
 
       {error && <div className="alert alert-error">{error}</div>}
       {domains === null && !error && <div className="muted">Loading…</div>}
       {domains?.length === 0 && (
         <div className="empty">
           <h3>No domains yet</h3>
-          <p className="muted">Add the website where you'll embed your forms. During development, localhost works without verification.</p>
+          <p className="muted">Add the website where this company will embed its forms. During development, localhost works without verification.</p>
         </div>
       )}
 
@@ -241,17 +237,15 @@ export function DomainsPage() {
               <h3 className="mono">{d.hostname}</h3>
               <div className="head-actions">
                 <span className={`badge ${st.cls}`}>{st.label}</span>
-                {canManage && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => remove(d)}>
-                    Remove
-                  </button>
-                )}
+                <button className="btn btn-ghost btn-sm" onClick={() => remove(d)}>
+                  Remove
+                </button>
               </div>
             </div>
 
             <div className="domain-meta">
               <label className="checkbox-row">
-                <input type="checkbox" checked={d.includeSubdomains} onChange={(e) => toggleSubs(d, e.target.checked)} disabled={!canManage} />
+                <input type="checkbox" checked={d.includeSubdomains} onChange={(e) => toggleSubs(d, e.target.checked)} />
                 Include subdomains {d.includeSubdomains && <span className="muted small">(*.{d.hostname})</span>}
               </label>
               {d.verified && d.method && <span className="muted small">Method: {METHOD_LABELS[d.method]}</span>}
@@ -272,11 +266,9 @@ export function DomainsPage() {
             {!d.verified && <Instructions domain={d} />}
 
             <div className="row-gap">
-              {canManage && (
-                <button className="btn btn-primary btn-sm" onClick={() => verify(d)} disabled={busyId === d.id}>
-                  {busyId === d.id ? 'Checking…' : d.verified ? 'Re-check now' : 'Verify'}
-                </button>
-              )}
+              <button className="btn btn-primary btn-sm" onClick={() => verify(d)} disabled={busyId === d.id}>
+                {busyId === d.id ? 'Checking…' : d.verified ? 'Re-check now' : 'Verify'}
+              </button>
               {d.verified && d.reverifyEveryMinutes > 0 && (
                 <span className="hint">Re-checked automatically every {Math.round(d.reverifyEveryMinutes / 60)} hours.</span>
               )}
@@ -284,7 +276,7 @@ export function DomainsPage() {
 
             {res && (
               <div className={`alert ${res.ok ? 'alert-success' : 'alert-error'}`}>
-                {res.ok ? 'Verified. Your forms now work on this site.' : (res.message ?? 'Checks did not pass.')}
+                {res.ok ? "Verified. This company's forms now work on this site." : (res.message ?? 'Checks did not pass.')}
                 {res.checks && <CheckList checks={res.checks} />}
               </div>
             )}

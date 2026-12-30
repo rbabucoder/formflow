@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { buildApp } from '../src/app.js';
+import { prisma } from '../src/db.js';
 import { resolver } from '../src/lib/domains.js';
 import { fetcher, FetchError } from '../src/lib/safeFetch.js';
 import { normalizeHostname, checkOrigin } from '../src/lib/domains.js';
@@ -59,6 +60,8 @@ describe('API flow', () => {
   let formId = '';
   let formKey = '';
   let domainId = '';
+  /** Domains are managed by the platform admin, per company. */
+  let domainsUrl = '';
 
   test('register, duplicate register, and auth guard', async () => {
     const res = await app.inject({
@@ -70,6 +73,8 @@ describe('API flow', () => {
     cookie = sessionCookie(res);
     const me = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
     assert.equal(me.json().user.email, adminEmail);
+    await prisma.user.update({ where: { email: adminEmail }, data: { isPlatformAdmin: true } });
+    domainsUrl = `/api/admin/companies/${me.json().org.id}/domains`;
     assert.equal(me.json().role.isOwner, true, 'sign-up makes you the owner of a new company');
     assert.match(String(res.headers['set-cookie']), /HttpOnly/i);
 
@@ -180,12 +185,12 @@ describe('API flow', () => {
   });
 
   test('domain add + DNS verification', async () => {
-    const invalid = await app.inject({ method: 'POST', url: '/api/domains', headers: { cookie }, payload: { hostname: 'localhost' } });
+    const invalid = await app.inject({ method: 'POST', url: domainsUrl, headers: { cookie }, payload: { hostname: 'localhost' } });
     assert.equal(invalid.statusCode, 400);
 
     const added = await app.inject({
       method: 'POST',
-      url: '/api/domains',
+      url: domainsUrl,
       headers: { cookie },
       payload: { hostname: 'https://College.example.edu/admissions' },
     });
@@ -196,20 +201,20 @@ describe('API flow', () => {
     assert.equal(domain.verified, false);
     assert.equal(domain.instructions.dns.name, '_formflow-verify.college.example.edu');
 
-    const again = await app.inject({ method: 'POST', url: '/api/domains', headers: { cookie }, payload: { hostname: 'college.example.edu' } });
+    const again = await app.inject({ method: 'POST', url: domainsUrl, headers: { cookie }, payload: { hostname: 'college.example.edu' } });
     assert.equal(again.statusCode, 409);
 
     const original = resolver.resolveTxt;
     try {
       resolver.resolveTxt = async () => [['some-other-record']];
-      const fail = await app.inject({ method: 'POST', url: `/api/domains/${domainId}/verify`, headers: { cookie } });
+      const fail = await app.inject({ method: 'POST', url: `${domainsUrl}/${domainId}/verify`, headers: { cookie } });
       assert.equal(fail.statusCode, 422);
 
       resolver.resolveTxt = async (name) => {
         assert.equal(name, domain.instructions.dns.name);
         return [[domain.instructions.dns.value.slice(0, 10), domain.instructions.dns.value.slice(10)]]; // TXT records may be chunked
       };
-      const pass = await app.inject({ method: 'POST', url: `/api/domains/${domainId}/verify`, headers: { cookie } });
+      const pass = await app.inject({ method: 'POST', url: `${domainsUrl}/${domainId}/verify`, headers: { cookie } });
       assert.equal(pass.statusCode, 200, pass.body);
       assert.equal(pass.json().domain.verified, true);
     } finally {

@@ -1,4 +1,3 @@
-import { Link } from 'react-router';
 import { API_PUBLIC_URL } from '../api';
 import { CopyButton } from './CopyButton';
 
@@ -12,7 +11,7 @@ export function EmbedCode({ publicKey }: { publicKey: string }) {
       </div>
       <p className="muted small">
         Paste this where the form should appear. It only works on{' '}
-        <Link to="/domains">verified domains</Link> (localhost is allowed during development).
+        your verified domains, which your FormFlow admin adds and verifies for you (localhost is allowed during development).
       </p>
       <pre className="code">{snippet}</pre>
       <a className="btn btn-secondary btn-sm" href={`/preview/${publicKey}`} target="_blank" rel="noreferrer">

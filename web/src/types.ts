@@ -52,15 +52,16 @@ export type Permission =
   | 'responses.view'
   | 'responses.export'
   | 'responses.delete'
+  | 'leads.manage'
+  | 'leads.assign'
+  | 'analytics.view'
   | 'domains.view'
-  | 'domains.manage'
   | 'webhooks.view'
   | 'webhooks.manage'
   | 'team.view'
   | 'team.manage'
   | 'roles.manage'
-  | 'company.manage'
-  | 'audit.view';
+  | 'company.manage';
 
 export interface PermissionInfo {
   group: string;
@@ -137,15 +138,33 @@ export interface CompanyInfo extends CompanyRef {
   formCount: number;
 }
 
+export interface AuditCategorySummary {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export type AuditFilters = {
+  scope?: 'platform' | 'all';
+  companyId?: string;
+  actor?: string;
+  /** ISO date-times */
+  from?: string;
+  to?: string;
+};
+
 export interface AuditEntry {
   id: string;
   orgId?: string | null;
+  /** Company name, in the platform admin's log. */
+  company?: string | null;
   action: string;
   actorEmail: string;
   targetType: string | null;
   targetId: string | null;
   meta: Record<string, unknown>;
   ip: string | null;
+  userAgent?: string | null;
   createdAt: string;
 }
 
@@ -431,4 +450,177 @@ export interface Facets {
   sources: Facet[];
   campaigns: Facet[];
   websites: Facet[];
+}
+
+// ---------- CRM & analytics ----------
+
+export type LeadStatus = 'new' | 'contacted' | 'interested' | 'converted' | 'lost';
+export interface PersonRef {
+  id: string;
+  name: string;
+  email: string;
+}
+export interface Lead {
+  id: string;
+  formId: string;
+  formName: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  status: LeadStatus;
+  assignee: PersonRef | null;
+  source: string;
+  campaign: string | null;
+  contactId: string | null;
+  createdAt: string;
+  statusChangedAt: string | null;
+  convertedAt: string | null;
+  nextFollowUpAt: string | null;
+}
+export interface LeadQuery {
+  status?: LeadStatus | '';
+  assignee?: string;
+  formId?: string;
+  source?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  followUp?: 'overdue' | 'today' | 'upcoming' | 'none' | '';
+  sort?: 'createdAt' | 'nextFollowUpAt' | 'statusChangedAt' | 'leadName' | 'status';
+  dir?: 'asc' | 'desc';
+  page?: number;
+  pageSize?: number;
+}
+export interface LeadList {
+  items: Lead[];
+  total: number;
+  counts: Record<LeadStatus, number>;
+  page: number;
+  pageSize: number;
+}
+export interface LeadActivity {
+  id: string;
+  type: string;
+  body: string;
+  userName: string;
+  userId: string | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+export interface FollowUp {
+  id: string;
+  dueAt: string;
+  note: string;
+  doneAt: string | null;
+  assignee: PersonRef | null;
+  doneBy?: PersonRef | null;
+  createdAt?: string;
+}
+export interface LeadDetail extends Lead {
+  data: Record<string, unknown>;
+  fields: FormField[];
+  meta: Record<string, string>;
+  originHost: string;
+  contact: { id: string; name: string; email: string | null; phone: string | null; otherLeads: { id: string; status: LeadStatus; createdAt: string; formName: string }[] } | null;
+  activities: LeadActivity[];
+  followUps: FollowUp[];
+}
+export interface FollowUpItem extends FollowUp {
+  lead: { id: string; name: string | null; email: string | null; phone: string | null; status: LeadStatus; formName: string };
+}
+export interface Customer {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  leads: number;
+  converted: number;
+  lastStatus: LeadStatus | null;
+  lastForm: string | null;
+  lastLeadAt: string | null;
+  createdAt: string;
+}
+export interface CustomerDetail {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  createdAt: string;
+  leads: Lead[];
+  activities: LeadActivity[];
+}
+export interface AnalyticsTotals {
+  views: number;
+  starts: number;
+  submissions: number;
+  incomplete: number;
+  completionRate: number;
+  formConversionRate: number;
+  converted: number;
+  convertedInPeriod: number;
+  leadConversionRate: number;
+  statusCounts: Record<LeadStatus, number>;
+}
+export interface FormPerformance {
+  id: string;
+  name: string;
+  isActive: boolean;
+  views: number;
+  starts: number;
+  submissions: number;
+  incomplete: number;
+  completionRate: number;
+  conversionRate: number;
+  converted: number;
+  leadConversionRate: number;
+  previous: { views: number; submissions: number; converted: number };
+  change: number | null;
+}
+export type Interval = 'day' | 'week' | 'month' | 'year';
+export interface SeriesPoint {
+  bucket: string;
+  views: number;
+  starts: number;
+  submissions: number;
+  converted: number;
+}
+export interface TeamRow {
+  id: string | null;
+  name: string;
+  email: string | null;
+  assigned: number;
+  byStatus: Record<LeadStatus, number>;
+  converted: number;
+  conversionRate: number;
+  openFollowUps: number;
+  overdueFollowUps: number;
+}
+export interface AnalyticsOverview {
+  timezone: string;
+  range: { from: string; to: string; interval: Interval };
+  compare: { from: string; to: string };
+  totals: AnalyticsTotals;
+  previous: AnalyticsTotals;
+  allTime: { submissions: number; converted: number; leadConversionRate: number };
+  series: SeriesPoint[];
+  sources: { source: string; leads: number; converted: number; conversionRate: number }[];
+  topForms: FormPerformance[];
+  team: TeamRow[];
+}
+export interface RangeParams {
+  from?: string;
+  to?: string;
+  compareFrom?: string;
+  compareTo?: string;
+  formId?: string;
+  interval?: Interval;
+}
+export type ReportType = 'forms' | 'leads' | 'conversions' | 'daily' | 'team';
+export interface ReportData {
+  type: ReportType;
+  title: string;
+  from: string;
+  to: string;
+  header: string[];
+  rows: (string | number)[][];
 }

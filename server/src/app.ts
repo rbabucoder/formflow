@@ -12,11 +12,15 @@ import { HttpError } from './lib/errors.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { companyRoutes } from './routes/company.js';
-import { domainRoutes } from './routes/domains.js';
+import { adminDomainRoutes, domainRoutes } from './routes/domains.js';
 import { formRoutes } from './routes/forms.js';
 import { publicRoutes } from './routes/public.js';
 import { responseRoutes } from './routes/responses.js';
 import { webhookRoutes } from './routes/webhooks.js';
+import { contactRoutes, followUpRoutes, leadRoutes } from './routes/leads.js';
+import { analyticsRoutes, reportRoutes } from './routes/analytics.js';
+import { backfillLeads } from './lib/crm.js';
+import { activityHook } from './lib/activity.js';
 import { backfillSubmissionSources, migrateLegacyWebhooks } from './lib/backfill.js';
 
 // Paths resolve the same from src/ (tsx) and dist/ (compiled).
@@ -32,6 +36,8 @@ export async function buildApp() {
 
   app.decorateRequest('user', null);
   app.decorateRequest('auth', null);
+  app.decorateRequest('audited', false);
+  app.addHook('onResponse', activityHook);
 
   await app.register(helmet);
   await app.register(cookie);
@@ -72,9 +78,15 @@ export async function buildApp() {
   await app.register(adminRoutes, { prefix: '/api/admin' });
   await app.register(formRoutes, { prefix: '/api/forms' });
   await app.register(domainRoutes, { prefix: '/api/domains' });
+  await app.register(adminDomainRoutes, { prefix: '/api/admin/companies/:companyId/domains' });
   await app.register(publicRoutes, { prefix: '/api/public' });
   await app.register(responseRoutes, { prefix: '/api/responses' });
   await app.register(webhookRoutes, { prefix: '/api/webhooks' });
+  await app.register(leadRoutes, { prefix: '/api/leads' });
+  await app.register(followUpRoutes, { prefix: '/api/follow-ups' });
+  await app.register(contactRoutes, { prefix: '/api/contacts' });
+  await app.register(analyticsRoutes, { prefix: '/api/analytics' });
+  await app.register(reportRoutes, { prefix: '/api/reports' });
 
   app.get('/api/health', async () => ({ ok: true }));
 
@@ -107,6 +119,8 @@ export async function buildApp() {
   if (migrated) app.log.info(`Moved ${migrated} legacy form webhooks to the new webhooks table`);
   const filled = await backfillSubmissionSources();
   if (filled) app.log.info(`Backfilled source for ${filled} submissions`);
+  const leads = await backfillLeads();
+  if (leads) app.log.info(`Captured ${leads} existing submissions as CRM leads`);
 
   return app;
 }

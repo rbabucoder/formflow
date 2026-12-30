@@ -282,6 +282,25 @@
       });
     });
 
+    // Tell the owner's analytics once that someone started filling the form (for "incomplete" counts).
+    var startSent = false;
+    var reportStart = function () {
+      if (startSent) return;
+      startSent = true;
+      try {
+        fetch(API_BASE + '/api/public/forms/' + encodeURIComponent(key) + '/events', {
+          method: 'POST',
+          credentials: 'omit',
+          keepalive: true,
+          referrerPolicy: 'strict-origin-when-cross-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'start' }),
+        }).catch(function () {});
+      } catch (e) {}
+    };
+    formEl.addEventListener('input', reportStart);
+    formEl.addEventListener('change', reportStart);
+
     formEl.addEventListener('submit', function (event) {
       event.preventDefault();
       formError.textContent = '';

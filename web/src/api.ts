@@ -1,10 +1,27 @@
 import type {
+  AnalyticsOverview,
+  Customer,
+  CustomerDetail,
+  FollowUp,
+  FollowUpItem,
+  FormPerformance,
+  LeadActivity,
+  LeadDetail,
+  LeadList,
+  LeadQuery,
+  LeadStatus,
+  PersonRef,
+  RangeParams,
+  ReportData,
+  ReportType,
   CompanyRef,
   AdminCompany,
   AdminCompanyDetail,
   AdminStats,
   AdminUser,
+  AuditCategorySummary,
   AuditEntry,
+  AuditFilters,
   AuthConfig,
   CompanyInfo,
   Invite,
@@ -136,11 +153,10 @@ export const api = {
   createRole: (body: { name: string; description: string; permissions: Permission[] }) => request<Role>('POST', '/company/roles', body),
   updateRole: (id: string, body: { name: string; description: string; permissions: Permission[] }) => request<Role>('PUT', `/company/roles/${enc(id)}`, body),
   deleteRole: (id: string) => request<void>('DELETE', `/company/roles/${enc(id)}`),
-  companyAudit: (params: { page?: number; action?: string; actor?: string }) => request<Paged<AuditEntry>>('GET', `/company/audit?${qs(params)}`),
 
   // ---- Platform admin ----
   adminStats: () => request<AdminStats>('GET', '/admin/stats'),
-  adminCompanies: (params: { q?: string; status?: string; page?: number }) => request<Paged<AdminCompany>>('GET', `/admin/companies?${qs(params)}`),
+  adminCompanies: (params: { q?: string; status?: string; page?: number; pageSize?: number }) => request<Paged<AdminCompany>>('GET', `/admin/companies?${qs(params)}`),
   adminCompany: (id: string) => request<AdminCompanyDetail>('GET', `/admin/companies/${enc(id)}`),
   adminCreateCompany: (name: string, ownerEmail: string) =>
     request<CompanyRef & { invite: Invite }>('POST', '/admin/companies', { name, ownerEmail }),
@@ -151,7 +167,8 @@ export const api = {
   adminUpdateUser: (id: string, body: { status?: 'active' | 'disabled'; isPlatformAdmin?: boolean }) => request<{ ok: true }>('PATCH', `/admin/users/${enc(id)}`, body),
   adminUnlockUser: (id: string) => request<{ ok: true }>('POST', `/admin/users/${enc(id)}/unlock`),
   adminSendReset: (id: string) => request<{ ok: true }>('POST', `/admin/users/${enc(id)}/send-reset`),
-  adminAudit: (params: { page?: number; scope?: 'platform' | 'all' }) => request<Paged<AuditEntry>>('GET', `/admin/audit?${qs(params)}`),
+  adminAudit: (params: AuditFilters & { page?: number; pageSize?: number; action?: string; category?: string }) => request<Paged<AuditEntry>>('GET', `/admin/audit?${qs(params)}`),
+  adminAuditSummary: (params: AuditFilters) => request<{ total: number; categories: AuditCategorySummary[] }>('GET', `/admin/audit/summary?${qs(params)}`),
 
   formMeta: () => request<{ patterns: PatternOption[] }>('GET', '/forms/meta'),
   listForms: () => request<{ forms: Form[] }>('GET', '/forms'),
@@ -186,14 +203,46 @@ export const api = {
   redeliver: (id: string) => request<{ delivery: WebhookDelivery }>('POST', `/webhooks/deliveries/${enc(id)}/redeliver`),
   retryFailed: (scope: { formId?: string; webhookId?: string }) => request<{ queued: number }>('POST', '/webhooks/deliveries/retry-failed', scope),
 
+  /** The current company's domains (read-only: the platform admin manages them). */
   listDomains: () => request<{ domains: Domain[] }>('GET', '/domains'),
-  addDomain: (hostname: string, includeSubdomains: boolean) =>
-    request<{ domain: Domain }>('POST', '/domains', { hostname, includeSubdomains }),
-  updateDomain: (id: string, body: { includeSubdomains: boolean }) => request<{ domain: Domain }>('PATCH', `/domains/${enc(id)}`, body),
-  verifyDomain: (id: string, method?: VerifyMethod) =>
-    request<{ domain: Domain; checks: CheckResult[] }>('POST', `/domains/${enc(id)}/verify`, method ? { method } : {}),
-  deleteDomain: (id: string) => request<void>('DELETE', `/domains/${enc(id)}`),
+
+  // ---- CRM ----
+  listLeads: (q: LeadQuery) => request<LeadList>('GET', `/leads?${qs(q as Record<string, string | number | undefined>)}`),
+  leadAssignees: () => request<PersonRef[]>('GET', '/leads/assignees'),
+  getLead: (id: string) => request<LeadDetail>('GET', `/leads/${enc(id)}`),
+  updateLead: (id: string, body: { status?: LeadStatus; assigneeId?: string | null }) => request<{ ok: true; changed: number }>('PATCH', `/leads/${enc(id)}`, body),
+  bulkUpdateLeads: (body: { ids: string[]; status?: LeadStatus; assigneeId?: string | null }) => request<{ changed: number }>('POST', '/leads/bulk', body),
+  addLeadActivity: (id: string, body: { type: string; body: string }) => request<LeadActivity>('POST', `/leads/${enc(id)}/activities`, body),
+  addFollowUp: (id: string, body: { dueAt: string; note: string; assigneeId?: string | null }) => request<FollowUp>('POST', `/leads/${enc(id)}/follow-ups`, body),
+  updateFollowUp: (id: string, body: { done?: boolean; dueAt?: string; note?: string }) => request<FollowUp>('PATCH', `/follow-ups/${enc(id)}`, body),
+  deleteFollowUp: (id: string) => request<void>('DELETE', `/follow-ups/${enc(id)}`),
+  listFollowUps: (params: { scope?: 'mine' | 'all'; when?: string; page?: number }) =>
+    request<{ items: FollowUpItem[]; total: number; page: number; pageSize: number }>('GET', `/follow-ups?${qs(params)}`),
+  followUpSummary: () => request<{ overdue: number; today: number }>('GET', '/follow-ups/summary'),
+  listCustomers: (params: { q?: string; sort?: string; dir?: string; page?: number; pageSize?: number }) =>
+    request<{ items: Customer[]; total: number; page: number; pageSize: number }>('GET', `/contacts?${qs(params)}`),
+  getCustomer: (id: string) => request<CustomerDetail>('GET', `/contacts/${enc(id)}`),
+
+  // ---- Analytics & reports ----
+  analyticsOverview: (p: RangeParams) => request<AnalyticsOverview>('GET', `/analytics/overview?${qs(p as Record<string, string | undefined>)}`),
+  analyticsForms: (p: RangeParams) =>
+    request<{ range: { from: string; to: string }; compare: { from: string; to: string }; forms: FormPerformance[] }>('GET', `/analytics/forms?${qs(p as Record<string, string | undefined>)}`),
+  report: (type: ReportType, p: RangeParams) => request<ReportData>('GET', `/reports/${type}?${qs({ ...(p as Record<string, string | undefined>), format: 'json' })}`),
+  reportCsvUrl: (type: ReportType, p: RangeParams) => `/api/reports/${type}?${qs({ ...(p as Record<string, string | undefined>), format: 'csv' })}`,
 };
+
+/** Platform admin: add, verify and remove one company's domains. */
+export function adminDomainApi(companyId: string) {
+  const base = `/admin/companies/${enc(companyId)}/domains`;
+  return {
+    list: () => request<{ domains: Domain[] }>('GET', base),
+    add: (hostname: string, includeSubdomains: boolean) => request<{ domain: Domain }>('POST', base, { hostname, includeSubdomains }),
+    update: (id: string, body: { includeSubdomains: boolean }) => request<{ domain: Domain }>('PATCH', `${base}/${enc(id)}`, body),
+    verify: (id: string, method?: VerifyMethod) =>
+      request<{ domain: Domain; checks: CheckResult[] }>('POST', `${base}/${enc(id)}/verify`, method ? { method } : {}),
+    remove: (id: string) => request<void>('DELETE', `${base}/${enc(id)}`),
+  };
+}
 
 /** POSTs an export request and saves the returned file via a temporary object URL. */
 async function downloadExport(body: unknown): Promise<{ count: number; truncated: boolean }> {
