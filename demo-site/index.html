@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sunrise Institute · Admissions (FormFlow demo site)</title>
+    <style>
+      :root { --brand: #0f766e; --ink: #0f172a; --muted: #64748b; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--ink); background: #f8fafc; line-height: 1.55; }
+      a { color: var(--brand); }
+      .bar { background: #fef3c7; color: #92400e; font-size: 13px; padding: 8px 16px; text-align: center; }
+      header { background: #fff; border-bottom: 1px solid #e2e8f0; }
+      .wrap { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+      .nav { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+      .logo { font-weight: 800; font-size: 20px; color: var(--brand); }
+      .nav nav a { margin-left: 20px; color: var(--ink); text-decoration: none; font-weight: 500; }
+      .hero { background: linear-gradient(135deg, #0f766e, #115e59); color: #fff; padding: 56px 0; }
+      .hero-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: start; }
+      .hero h1 { font-size: 40px; line-height: 1.15; margin: 0 0 14px; }
+      .hero p { font-size: 18px; opacity: .9; margin: 0 0 20px; }
+      .hero ul { padding-left: 20px; margin: 0; opacity: .95; }
+      .hero li { margin: 6px 0; }
+      .form-card { background: #fff; color: var(--ink); border-radius: 16px; padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,.18); }
+      .form-card h2 { margin: 0 0 4px; font-size: 20px; }
+      .form-card .sub { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+      [data-formflow] { --ff-primary: #0f766e; }
+      .setup { border: 2px dashed #cbd5e1; border-radius: 12px; padding: 16px; font-size: 14px; }
+      .setup input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; margin: 8px 0; }
+      .setup button, .btn { background: var(--brand); color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+      .setup ol { padding-left: 18px; margin: 8px 0 0; color: var(--muted); }
+      section { padding: 48px 0; }
+      .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; }
+      .card h3 { margin: 0 0 6px; }
+      .card p { margin: 0; color: var(--muted); }
+      .tools { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; font-size: 14px; }
+      .tools code { background: #f1f5f9; padding: 2px 6px; border-radius: 4px; }
+      .tools .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+      .tools a.chip { border: 1px solid #cbd5e1; border-radius: 999px; padding: 4px 12px; text-decoration: none; font-size: 13px; }
+      footer { text-align: center; color: var(--muted); font-size: 13px; padding: 32px 0; }
+      @media (max-width: 860px) {
+        .hero-grid, .cards { grid-template-columns: 1fr; }
+        .hero h1 { font-size: 30px; }
+        .nav nav { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">Yeh ek <strong>dummy website</strong> hai, sirf FormFlow test karne ke liye.</div>
+    <header>
+      <div class="wrap nav">
+        <div class="logo">☀ Sunrise Institute</div>
+        <nav>
+          <a href="#courses">Courses</a>
+          <a href="#campus">Campus</a>
+          <a href="#test">Test tools</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <h1>Admissions open for 2027</h1>
+          <p>B.Tech, BBA, BCA and MBA programs with 100% placement support.</p>
+          <ul>
+            <li>Scholarships up to 50%</li>
+            <li>Hostel and transport facility</li>
+            <li>Industry projects from the first year</li>
+          </ul>
+        </div>
+        <div class="form-card">
+          <h2>Apply now</h2>
+          <p class="sub">Fill the form and our counsellor will call you.</p>
+          <div id="form-slot"></div>
+        </div>
+      </div>
+    </div>
+
+    <section id="courses">
+      <div class="wrap cards">
+        <div class="card"><h3>B.Tech</h3><p>Computer Science, AI &amp; ML, Electronics. 4 years.</p></div>
+        <div class="card"><h3>BBA / MBA</h3><p>Marketing, Finance and HR specialisations.</p></div>
+        <div class="card"><h3>BCA</h3><p>Software development with live projects. 3 years.</p></div>
+      </div>
+    </section>
+
+    <section id="campus" style="padding-top: 0">
+      <div class="wrap card">
+        <h3>Campus visit</h3>
+        <p>Visit us any weekday between 10 AM and 5 PM. Lab tours and a meeting with faculty on request.</p>
+      </div>
+    </section>
+
+    <section id="test" style="padding-top: 0">
+      <div class="wrap tools">
+        <h3 style="margin-top: 0">Test tools</h3>
+        <p>
+          Form key: <code id="current-key">—</code> · API: <code id="api-base"></code>
+          · <a href="#" id="change-key">Form badlo</a>
+        </p>
+        <p>Lead source (UTM) test karne ke liye in links se page kholo, phir form bharo. Dashboard par source dikhega:</p>
+        <div class="row" id="utm-links"></div>
+      </div>
+    </section>
+
+    <footer>© 2027 Sunrise Institute · Demo site for FormFlow</footer>
+
+    <script>
+      // Which FormFlow server to load the widget from (local API by default; ?api= to override).
+      var params = new URLSearchParams(location.search);
+      var API = params.get('api') || localStorage.getItem('ff_demo_api') || 'http://localhost:4000';
+      if (params.get('api')) localStorage.setItem('ff_demo_api', API);
+      var key = params.get('form') || localStorage.getItem('ff_demo_form') || '';
+      if (params.get('form')) localStorage.setItem('ff_demo_form', key);
+
+      document.getElementById('api-base').textContent = API;
+      document.getElementById('current-key').textContent = key || 'not set';
+      var slot = document.getElementById('form-slot');
+
+      function askForKey() {
+        slot.innerHTML =
+          '<div class="setup"><strong>Form key daalo</strong>' +
+          '<ol><li>FormFlow mein Forms kholo aur form chuno</li><li>"Embed" mein <code>data-formflow="..."</code> wali key copy karo</li></ol>' +
+          '<input id="key-input" placeholder="e.g. 2kZC7qs6OCy-dpTF" />' +
+          '<button id="key-save">Form dikhao</button></div>';
+        document.getElementById('key-save').onclick = function () {
+          var v = document.getElementById('key-input').value.trim();
+          if (!v) return;
+          localStorage.setItem('ff_demo_form', v);
+          location.search = '';
+        };
+      }
+
+      if (!key) {
+        askForKey();
+      } else {
+        // Same as the embed code FormFlow gives you: a div plus the widget script.
+        var div = document.createElement('div');
+        div.setAttribute('data-formflow', key);
+        div.setAttribute('data-hide-title', 'true');
+        slot.appendChild(div);
+        var s = document.createElement('script');
+        s.src = API + '/widget.js';
+        s.async = true;
+        document.body.appendChild(s);
+      }
+
+      document.getElementById('change-key').onclick = function (e) {
+        e.preventDefault();
+        localStorage.removeItem('ff_demo_form');
+        location.href = location.pathname;
+      };
+
+      var utms = [
+        ['Google Ads', 'utm_source=google&utm_medium=cpc&utm_campaign=admissions-2027'],
+        ['Facebook', 'utm_source=facebook&utm_medium=social&utm_campaign=admissions-2027'],
+        ['Instagram', 'utm_source=instagram&utm_medium=social'],
+        ['Newsletter', 'utm_source=newsletter&utm_medium=email'],
+        ['Direct (no UTM)', ''],
+      ];
+      var row = document.getElementById('utm-links');
+      utms.forEach(function (u) {
+        var a = document.createElement('a');
+        a.className = 'chip';
+        a.textContent = u[0];
+        a.href = location.pathname + (u[1] ? '?' + u[1] : '');
+        row.appendChild(a);
+      });
+    </script>
+  </body>
+</html>

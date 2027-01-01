@@ -50,7 +50,7 @@ describe('form token (anti-bot)', () => {
     assert.equal(verifyFormToken('form_a', token, { now: t0 + 500, minAgeMs: 2000 }), 'too_fast');
     assert.equal(verifyFormToken('form_a', token, { now: t0 + 25 * 3600_000, minAgeMs: 0 }), 'expired');
     assert.equal(verifyFormToken('form_b', token, { now: t0 + 5000, minAgeMs: 0 }), 'invalid', 'token is bound to its form');
-    assert.equal(verifyFormToken('form_a', `${t0 - 10_000}.${token.split('.')[1]}`, { now: t0 + 5000, minAgeMs: 0 }), 'invalid', 'timestamp is signed');
+    assert.equal(verifyFormToken('form_a', token.replace(/^\d+/, String(t0 - 10_000)), { now: t0 + 5000, minAgeMs: 0 }), 'invalid', 'timestamp is signed');
     assert.equal(verifyFormToken('form_a', undefined), 'invalid');
     assert.equal(verifyFormToken('form_a', 'garbage'), 'invalid');
   });

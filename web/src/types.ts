@@ -247,6 +247,8 @@ export interface Form {
   closedMessage: string;
   dedupeFields: string[];
   notifyEmails: string[];
+  /** Invisible captcha on submissions */
+  captcha: boolean;
   availability?: Availability;
   createdAt: string;
   updatedAt: string;
@@ -271,6 +273,7 @@ export type FormInput = Pick<
   | 'closedMessage'
   | 'dedupeFields'
   | 'notifyEmails'
+  | 'captcha'
 >;
 
 export const DEDUPE_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(['email', 'phone', 'text']);
@@ -459,6 +462,8 @@ export interface PersonRef {
   id: string;
   name: string;
   email: string;
+  /** Role in the active company (from the team list). */
+  role?: string;
 }
 export interface Lead {
   id: string;
@@ -588,6 +593,7 @@ export interface TeamRow {
   id: string | null;
   name: string;
   email: string | null;
+  role: string | null;
   assigned: number;
   byStatus: Record<LeadStatus, number>;
   converted: number;

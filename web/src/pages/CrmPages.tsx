@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api';
 import { useAuth } from '../auth';
-import { defaultRange, DueLabel, fmtDate, fmtDateTime, leadTitle, RangePicker, shiftDay, StatusBadge, useCrmLookups, activityIcon, type RangeState } from '../components/crmUi';
+import { defaultRange, DueLabel, fmtDate, fmtDateTime, leadTitle, Person, RangePicker, roleOfUser, shiftDay, StatusBadge, useCrmLookups, activityIcon, type RangeState } from '../components/crmUi';
 import { timeAgo } from '../permissions';
 import type { Customer, CustomerDetail, FollowUpItem, FormPerformance, ReportData, ReportType } from '../types';
 import { LeadDrawer } from './LeadsPage';
@@ -107,7 +107,9 @@ export function FollowUpsPage() {
                     </div>
                   </td>
                   <td className="small">{f.note || <span className="muted">—</span>}</td>
-                  <td className="small">{f.assignee ? f.assignee.name || f.assignee.email : <span className="muted">—</span>}</td>
+                  <td className="small">
+                    <Person p={f.assignee} people={people} empty="—" />
+                  </td>
                   <td>
                     <StatusBadge status={f.lead.status} />
                   </td>
@@ -265,7 +267,9 @@ export function CustomersPage() {
                           <td>
                             <StatusBadge status={l.status} />
                           </td>
-                          <td className="small">{l.assignee ? l.assignee.name || l.assignee.email : <span className="muted">Unassigned</span>}</td>
+                          <td className="small">
+                            <Person p={l.assignee} people={people} />
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -279,7 +283,8 @@ export function CustomersPage() {
                         </span>
                         <div className="grow">
                           <div className="small">
-                            <strong>{a.userName || 'System'}</strong> <span className="muted">· {timeAgo(a.createdAt)}</span>
+                            <strong>{a.userName || 'System'}</strong>
+                            {roleOfUser(people, a.userId) && <span className="role-tag role-tag-inline">{roleOfUser(people, a.userId)}</span>} <span className="muted">· {timeAgo(a.createdAt)}</span>
                           </div>
                           <div className="act-body">{a.body}</div>
                         </div>

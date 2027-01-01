@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import { config } from './config.js';
-import { prisma } from './db.js';
+import { prisma, tuneDatabase } from './db.js';
 import { HttpError } from './lib/errors.js';
 import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
@@ -20,6 +20,7 @@ import { webhookRoutes } from './routes/webhooks.js';
 import { contactRoutes, followUpRoutes, leadRoutes } from './routes/leads.js';
 import { analyticsRoutes, reportRoutes } from './routes/analytics.js';
 import { backfillLeads } from './lib/crm.js';
+import { flushStats, startStatsFlusher } from './lib/stats.js';
 import { activityHook } from './lib/activity.js';
 import { backfillSubmissionSources, migrateLegacyWebhooks } from './lib/backfill.js';
 
@@ -33,6 +34,9 @@ export async function buildApp() {
     trustProxy: config.TRUST_PROXY,
     bodyLimit: 256 * 1024,
   });
+
+  await tuneDatabase();
+  const stopStats = startStatsFlusher();
 
   app.decorateRequest('user', null);
   app.decorateRequest('auth', null);
@@ -111,6 +115,7 @@ export async function buildApp() {
   });
 
   app.addHook('onClose', async () => {
+    await stopStats();
     await prisma.$disconnect();
   });
 

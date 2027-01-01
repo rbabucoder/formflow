@@ -198,6 +198,8 @@ model Form {
   dedupeFields   String          @default("[]")
   /// JSON array of email addresses notified on every new response
   notifyEmails   String          @default("[]")
+  /// Invisible captcha (proof of work, lib/captcha.ts) required on submissions
+  captcha        Boolean         @default(true)
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   submissions    Submission[]

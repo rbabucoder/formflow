@@ -163,3 +163,21 @@ export function useCrmLookups() {
 export function localToIso(date: string, time: string): string {
   return new Date(`${date}T${time || '10:00'}`).toISOString();
 }
+
+/** A team member's name with their role underneath (role looked up from the team list when not on the object). */
+export function Person({ p, people, empty = 'Unassigned', inline }: { p: { id: string; name: string; email: string; role?: string } | null | undefined; people?: PersonRef[]; empty?: string; inline?: boolean }) {
+  if (!p) return <span className="muted">{empty}</span>;
+  const role = p.role ?? people?.find((x) => x.id === p.id)?.role;
+  return (
+    <span className={inline ? 'person person-inline' : 'person'}>
+      <span className="person-name">{p.name || p.email}</span>
+      {role && <span className="role-tag">{role}</span>}
+    </span>
+  );
+}
+
+/** "Pooja Nair · Editor" for dropdown options. */
+export const personOption = (p: PersonRef, meId?: string) => `${p.id === meId ? 'Me: ' : ''}${p.name || p.email}${p.role ? ` · ${p.role}` : ''}`;
+
+/** Role of whoever wrote a timeline entry. */
+export const roleOfUser = (people: PersonRef[], userId: string | null) => (userId ? people.find((x) => x.id === userId)?.role : undefined);

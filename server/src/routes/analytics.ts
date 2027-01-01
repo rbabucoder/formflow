@@ -6,7 +6,7 @@ import { prisma } from '../db.js';
 import { LEAD_STATUSES, STATUS_LABELS, type LeadStatus } from '../lib/crm.js';
 import { safeFileName, toCsv } from '../lib/csv.js';
 import { HttpError, notFound } from '../lib/errors.js';
-import { addDays, bucketOf, bucketRange, dayKey, startOfDay, type Interval } from '../lib/stats.js';
+import { addDays, bucketOf, bucketRange, dayKey, flushStats, startOfDay, type Interval } from '../lib/stats.js';
 import { leadListSchema, queryLeads } from './leads.js';
 
 const blank = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' || v === null ? undefined : v), schema.optional());
@@ -184,15 +184,15 @@ function sources(p: Period) {
 async function teamRows(orgId: string, r: Range, formId?: string) {
   const formWhere = { orgId, ...(formId ? { id: formId } : {}) };
   const [members, grouped, open, overdue] = await Promise.all([
-    prisma.membership.findMany({ where: { orgId }, include: { user: { select: { id: true, name: true, email: true } } }, orderBy: { createdAt: 'asc' } }),
+    prisma.membership.findMany({ where: { orgId }, include: { user: { select: { id: true, name: true, email: true } }, role: { select: { name: true } } }, orderBy: { createdAt: 'asc' } }),
     prisma.submission.groupBy({ by: ['assigneeId', 'status'], where: { form: formWhere, createdAt: { gte: r.start, lt: r.end } }, _count: { _all: true } }),
     prisma.followUp.groupBy({ by: ['assigneeId'], where: { orgId, doneAt: null }, _count: { _all: true } }),
     prisma.followUp.groupBy({ by: ['assigneeId'], where: { orgId, doneAt: null, dueAt: { lt: new Date() } }, _count: { _all: true } }),
   ]);
-  const rows = new Map<string | null, { id: string | null; name: string; email: string | null; assigned: number; byStatus: Record<LeadStatus, number>; openFollowUps: number; overdueFollowUps: number }>();
+  const rows = new Map<string | null, { id: string | null; name: string; email: string | null; role: string | null; assigned: number; byStatus: Record<LeadStatus, number>; openFollowUps: number; overdueFollowUps: number }>();
   const blankStatus = () => Object.fromEntries(LEAD_STATUSES.map((s) => [s, 0])) as Record<LeadStatus, number>;
-  for (const m of members) rows.set(m.user.id, { id: m.user.id, name: m.user.name || m.user.email, email: m.user.email, assigned: 0, byStatus: blankStatus(), openFollowUps: 0, overdueFollowUps: 0 });
-  rows.set(null, { id: null, name: 'Unassigned', email: null, assigned: 0, byStatus: blankStatus(), openFollowUps: 0, overdueFollowUps: 0 });
+  for (const m of members) rows.set(m.user.id, { id: m.user.id, name: m.user.name || m.user.email, email: m.user.email, role: m.role.name, assigned: 0, byStatus: blankStatus(), openFollowUps: 0, overdueFollowUps: 0 });
+  rows.set(null, { id: null, name: 'Unassigned', email: null, role: null, assigned: 0, byStatus: blankStatus(), openFollowUps: 0, overdueFollowUps: 0 });
   for (const g of grouped) {
     const row = rows.get(g.assigneeId);
     if (!row) continue; // assignee who left the company
@@ -215,6 +215,8 @@ async function teamRows(orgId: string, r: Range, formId?: string) {
 
 export const analyticsRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', requireAuth);
+  // Views are buffered in memory for a few seconds; include them.
+  app.addHook('preHandler', async () => flushStats());
 
   app.get('/overview', { preHandler: can('analytics.view') }, async (req) => {
     const q = rangeSchema.parse(req.query);
@@ -319,8 +321,8 @@ async function buildReport(req: FastifyRequest, type: ReportType, q: z.infer<typ
     case 'team': {
       const team = await teamRows(orgId, range, q.formId);
       return {
-        header: ['Team member', 'Email', 'Assigned leads', ...LEAD_STATUSES.map((s) => STATUS_LABELS[s]), 'Conversion %', 'Open follow-ups', 'Overdue follow-ups'],
-        rows: team.map((m) => [m.name, m.email ?? '', m.assigned, ...LEAD_STATUSES.map((s) => m.byStatus[s]), m.conversionRate, m.openFollowUps, m.overdueFollowUps]),
+        header: ['Team member', 'Role', 'Email', 'Assigned leads', ...LEAD_STATUSES.map((s) => STATUS_LABELS[s]), 'Conversion %', 'Open follow-ups', 'Overdue follow-ups'],
+        rows: team.map((m) => [m.name, m.role ?? '', m.email ?? '', m.assigned, ...LEAD_STATUSES.map((s) => m.byStatus[s]), m.conversionRate, m.openFollowUps, m.overdueFollowUps]),
       };
     }
   }
@@ -328,6 +330,7 @@ async function buildReport(req: FastifyRequest, type: ReportType, q: z.infer<typ
 
 export const reportRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', requireAuth);
+  app.addHook('preHandler', async () => flushStats());
 
   app.get('/:type', { preHandler: can('analytics.view'), config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { type } = z.object({ type: z.enum(REPORT_TYPES) }).parse(req.params);

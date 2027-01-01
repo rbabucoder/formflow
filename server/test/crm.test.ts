@@ -208,6 +208,10 @@ describe('crm and analytics', () => {
     assert.equal(o.topForms[0].name, 'Admissions');
     assert.ok(o.sources.some((s: { source: string }) => s.source === 'google / cpc'));
     assert.equal(o.team.find((t: { id: string }) => t.id === ownerId).converted, 1);
+    assert.equal(o.team.find((t: { id: string }) => t.id === ownerId).role, 'Owner', 'team rows carry the role');
+    const people = (await call('GET', '/api/leads/assignees', owner)).json() as { name: string; role: string }[];
+    assert.deepEqual(people.map((x) => x.role).sort(), ['Owner', 'Viewer']);
+    assert.match((await call('GET', '/api/reports/team?format=csv', owner)).body, /"Team member","Role"/);
 
     const monthly = (await call('GET', '/api/analytics/overview?from=2026-01-01&to=2026-12-31&interval=month', owner)).json();
     assert.equal(monthly.series.length, 12);

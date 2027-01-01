@@ -217,9 +217,100 @@
     return null;
   }
 
+  // ---- Invisible captcha (proof of work). The server sends a challenge (the form token) and a difficulty;
+  // we find n so that SHA-256("<token>:<n>") starts with that many zero bits. See server/src/lib/captcha.ts.
+  var SHA_K = new Int32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  var SHA_W = new Int32Array(64);
+
+  /** SHA-256 compression of one 64-byte block (16 big-endian words at m[off..]) into state h (8 words). */
+  function shaBlock(h, m, off) {
+    var w = SHA_W, i, x, y;
+    for (i = 0; i < 16; i++) w[i] = m[off + i];
+    for (i = 16; i < 64; i++) {
+      x = w[i - 15];
+      y = w[i - 2];
+      w[i] = (w[i - 16] + (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + w[i - 7] +
+        (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10))) | 0;
+    }
+    var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7], t1, t2;
+    for (i = 0; i < 64; i++) {
+      t1 = (k + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+      t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0;
+      d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+  }
+
+  /**
+   * Returns hashHead(n) = first 32 bits of SHA-256(prefix + n) for an ASCII prefix.
+   * Whole 64-byte blocks of the prefix are hashed once up front, so each try only hashes the tail.
+   */
+  function shaHeadFor(prefix) {
+    var full = prefix.length >> 6;
+    var mid = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    var pm = new Int32Array(16), i, j;
+    for (j = 0; j < full; j++) {
+      pm.fill(0);
+      for (i = 0; i < 64; i++) pm[i >> 2] |= (prefix.charCodeAt(j * 64 + i) & 0xff) << (24 - (i & 3) * 8);
+      shaBlock(mid, pm, 0);
+    }
+    var rest = prefix.slice(full * 64);
+    var st = new Int32Array(8);
+    var m = new Int32Array(32);
+    return function (n) {
+      var tail = rest + n;
+      var len = tail.length;
+      var blocks = len + 9 > 64 ? 2 : 1;
+      m.fill(0);
+      for (i = 0; i < len; i++) m[i >> 2] |= (tail.charCodeAt(i) & 0xff) << (24 - (i & 3) * 8);
+      m[len >> 2] |= 0x80 << (24 - (len & 3) * 8);
+      m[blocks * 16 - 1] = (full * 64 + len) * 8;
+      st.set(mid);
+      shaBlock(st, m, 0);
+      if (blocks === 2) shaBlock(st, m, 16);
+      return st[0] >>> 0;
+    };
+  }
+
+  /** Searches in short slices so the page never freezes. Resolves with the answer as a string. */
+  function solveCaptcha(challenge, bits) {
+    return new Promise(function (resolve) {
+      var head = shaHeadFor(challenge + ':');
+      var shift = 32 - bits;
+      var n = 0;
+      (function slice() {
+        var until = Date.now() + 12;
+        do {
+          for (var i = 0; i < 1000; i++, n++) {
+            if (head(n) >>> shift === 0) return resolve(String(n));
+          }
+        } while (Date.now() < until);
+        setTimeout(slice, 0);
+      })();
+    });
+  }
+
   function renderForm(container, host, key, form) {
     container.textContent = '';
     var refs = {};
+
+    // Start the invisible captcha right away; it is done long before a person finishes typing.
+    var captchaAnswer;
+    var startCaptcha = function () {
+      captchaAnswer = form.captcha ? solveCaptcha(form.token, form.captcha.bits) : Promise.resolve(null);
+    };
+    startCaptcha();
     var formEl = h('form', { class: 'ff-form', novalidate: true });
 
     if (host.getAttribute('data-hide-title') !== 'true') {
@@ -328,23 +419,30 @@
       button.textContent = 'Submitting…';
 
       var send = function () {
-        payload._t = form.token;
-        return fetch(API_BASE + '/api/public/forms/' + encodeURIComponent(key) + '/submissions', {
-          method: 'POST',
-          credentials: 'omit',
-          referrerPolicy: 'strict-origin-when-cross-origin',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(payload),
-        }).then(parseResponse);
+        return captchaAnswer.then(function (answer) {
+          payload._t = form.token;
+          if (answer) payload._pow = answer;
+          else delete payload._pow;
+          return fetch(API_BASE + '/api/public/forms/' + encodeURIComponent(key) + '/submissions', {
+            method: 'POST',
+            credentials: 'omit',
+            referrerPolicy: 'strict-origin-when-cross-origin',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(payload),
+          }).then(parseResponse);
+        });
       };
 
       send()
         .catch(function (err) {
-          // Page left open for a long time: get a fresh token and retry once.
-          if (err.body && err.body.details && err.body.details.code === 'form_expired') {
+          // Page left open for a long time (or the captcha setting changed): get a fresh token and retry once.
+          var code = err.body && err.body.details && err.body.details.code;
+          if (code === 'form_expired' || code === 'captcha_failed') {
             return loadForm(key).then(function (fresh) {
               if (fresh.closed) throw new Error(fresh.message);
               form.token = fresh.token;
+              form.captcha = fresh.captcha;
+              startCaptcha();
               return send();
             });
           }

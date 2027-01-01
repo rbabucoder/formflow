@@ -14,7 +14,8 @@
     "start": "npm run start -w server",
     "test": "npm test -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
-    "docs:pdf": "node docs/build-pdf.mjs && node docs/build-pdf.mjs docs/Testing-Guide.md"
+    "docs:pdf": "node docs/build-pdf.mjs && node docs/build-pdf.mjs docs/Testing-Guide.md",
+    "demo": "node demo-site/server.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

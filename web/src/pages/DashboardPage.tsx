@@ -167,7 +167,16 @@ export function DashboardPage() {
                   <tbody>
                     {data.team.map((m) => (
                       <tr key={m.id ?? 'none'}>
-                        <td>{m.id ? m.name : <span className="muted">Unassigned</span>}</td>
+                        <td>
+                          {m.id ? (
+                            <span className="person">
+                              <span className="person-name">{m.name}</span>
+                              {m.role && <span className="role-tag">{m.role}</span>}
+                            </span>
+                          ) : (
+                            <span className="muted">Unassigned</span>
+                          )}
+                        </td>
                         <td className="num">{m.assigned}</td>
                         <td className="num">{m.converted}</td>
                         <td className="num">{m.conversionRate}%</td>

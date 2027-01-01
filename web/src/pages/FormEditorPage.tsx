@@ -19,6 +19,7 @@ interface Meta extends LeadSettingsValue {
   successMessage: string;
   isActive: boolean;
   allowedHosts: string[];
+  captcha: boolean;
 }
 
 let uidCounter = 0;
@@ -70,6 +71,7 @@ const metaFrom = (f: Form): Meta => ({
   successMessage: f.successMessage,
   isActive: f.isActive,
   allowedHosts: f.allowedHosts,
+  captcha: f.captcha,
   opensAt: isoToLocalInput(f.opensAt),
   closesAt: isoToLocalInput(f.closesAt),
   maxSubmissions: f.maxSubmissions == null ? '' : String(f.maxSubmissions),
@@ -89,6 +91,7 @@ export function FormEditorPage() {
     successMessage: '',
     isActive: true,
     allowedHosts: [],
+    captcha: true,
     opensAt: '',
     closesAt: '',
     maxSubmissions: '',
@@ -214,6 +217,7 @@ export function FormEditorPage() {
         successMessage: meta.successMessage.trim(),
         isActive: meta.isActive,
         allowedHosts: meta.allowedHosts,
+        captcha: meta.captcha,
         opensAt: localInputToIso(meta.opensAt),
         closesAt: localInputToIso(meta.closesAt),
         maxSubmissions: meta.maxSubmissions.trim() ? Number(meta.maxSubmissions) : null,
@@ -342,6 +346,15 @@ export function FormEditorPage() {
                 onChange={(e) => updateMeta({ successMessage: e.target.value })}
               />
             </label>
+            <label className="checkbox-row">
+              <input type="checkbox" checked={meta.captcha} onChange={(e) => updateMeta({ captcha: e.target.checked })} />
+              <span>Spam protection (invisible captcha)</span>
+              <span className={`badge ${meta.captcha ? 'badge-green' : 'badge-amber'}`}>{meta.captcha ? 'On' : 'Off'}</span>
+            </label>
+            <p className="muted small">
+              Visitors don't see or click anything. Their browser solves a tiny puzzle in the background while they fill the form, which
+              stops bots from flooding you with fake entries. Recommended: keep it on.
+            </p>
           </div>
 
           <div className="card">

@@ -34,6 +34,8 @@ const schema = z.object({
   APP_SECRET: z.string().min(32, 'APP_SECRET must be at least 32 characters').optional(),
   /** Reject submissions sent sooner than this after the form loaded (bots). */
   FORM_MIN_FILL_SECONDS: z.coerce.number().min(0).max(60).default(2),
+  /** Invisible captcha difficulty (proof-of-work bits) for forms that have it on. Each +1 doubles the work; 0 turns it off. */
+  CAPTCHA_BITS: z.coerce.number().int().min(0).max(24).default(17),
   /** e.g. smtps://user:pass@smtp.gmail.com:465. Unset: emails are printed to the console in development. */
   /** Webhook delivery logs older than this are deleted. */
   WEBHOOK_LOG_DAYS: z.coerce.number().int().min(1).max(365).default(30),

@@ -9,6 +9,7 @@ import { normalizeHostname } from '../lib/domains.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { DEFAULT_FIELDS, fieldsSchema, PATTERNS, type FormField } from '../lib/fields.js';
 import { DEDUPE_TYPES, formAvailability, sourceLabel, type LeadMeta } from '../lib/leads.js';
+import { flushStats } from '../lib/stats.js';
 import { enqueueSubmissionEvent, newWebhookSecret } from '../lib/webhooks.js';
 
 const formBody = z
@@ -29,6 +30,7 @@ const formBody = z
       .array(z.string().trim().toLowerCase().pipe(z.email('Notification emails must be valid email addresses')))
       .max(5, 'At most 5 notification emails')
       .optional(),
+    captcha: z.boolean().optional(),
   })
   .strict()
   .superRefine((b, ctx) => {
@@ -74,6 +76,7 @@ export function serializeForm(f: Form & { _count?: { submissions: number; webhoo
     closedMessage: f.closedMessage,
     dedupeFields: JSON.parse(f.dedupeFields) as string[],
     notifyEmails: JSON.parse(f.notifyEmails) as string[],
+    captcha: f.captcha,
     availability: f._count ? formAvailability(f, f._count.submissions) : undefined,
     createdAt: f.createdAt,
     updatedAt: f.updatedAt,
@@ -87,6 +90,10 @@ const withCount = { _count: { select: { submissions: true, webhooks: { where: { 
 
 export const formRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', requireAuth);
+  // Form view counts are buffered in memory for a few seconds; show current numbers.
+  app.addHook('preHandler', async (req) => {
+    if (req.method === 'GET') await flushStats();
+  });
 
   /** Tenant isolation: every lookup is scoped to the active company. */
   async function findOwnedForm(orgId: string, id: string) {
@@ -168,11 +175,16 @@ export const formRoutes: FastifyPluginAsync = async (app) => {
         closedMessage: body.closedMessage,
         dedupeFields: JSON.stringify(dedupeFields),
         notifyEmails: notifyEmails && JSON.stringify(notifyEmails),
+        captcha: body.captcha,
       },
       include: withCount,
     });
     const action = existing.isActive === form.isActive ? 'form.updated' : form.isActive ? 'form.published' : 'form.unpublished';
-    await audit(req, action, { targetType: 'form', targetId: id, meta: { name: form.name } });
+    await audit(req, action, {
+      targetType: 'form',
+      targetId: id,
+      meta: { name: form.name, ...(existing.captcha !== form.captcha ? { captcha: form.captcha ? 'on' : 'off' } : {}) },
+    });
     return { form: serializeForm(form) };
   });
 
@@ -196,6 +208,7 @@ export const formRoutes: FastifyPluginAsync = async (app) => {
         closedMessage: src.closedMessage,
         dedupeFields: src.dedupeFields,
         notifyEmails: src.notifyEmails,
+        captcha: src.captcha,
       },
       include: withCount,
     });

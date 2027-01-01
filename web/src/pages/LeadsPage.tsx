@@ -16,6 +16,9 @@ import {
   StatusBadge,
   statusLabel,
   useCrmLookups,
+  Person,
+  personOption,
+  roleOfUser,
 } from '../components/crmUi';
 import { timeAgo } from '../permissions';
 import type { LeadDetail, LeadList, LeadQuery, LeadStatus, PersonRef } from '../types';
@@ -171,7 +174,7 @@ export function LeadsPage() {
             <option value="">Assign to…</option>
             {(canAssign ? people : people.filter((p) => p.id === me?.user.id)).map((p) => (
               <option key={p.id} value={p.id}>
-                {p.id === me?.user.id ? `Me (${p.name || p.email})` : p.name || p.email}
+                {personOption(p, me?.user.id)}
               </option>
             ))}
             {canAssign && <option value="-">Unassign</option>}
@@ -200,7 +203,7 @@ export function LeadsPage() {
             <option value="none">Unassigned</option>
             {people.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name || p.email}
+                {personOption(p)}
               </option>
             ))}
           </select>
@@ -302,7 +305,9 @@ export function LeadsPage() {
                     <td>
                       <StatusBadge status={l.status} />
                     </td>
-                    <td className="small">{l.assignee ? l.assignee.name || l.assignee.email : <span className="muted">Unassigned</span>}</td>
+                    <td className="small">
+                      <Person p={l.assignee} people={people} />
+                    </td>
                     <td className="small">
                       <div>{l.formName}</div>
                       <div className="muted">{l.source}</div>
@@ -433,10 +438,10 @@ export function LeadDrawer({ id, people, onClose, onChanged, onOpen }: { id: str
                     onChange={(e) => act(() => api.updateLead(lead.id, { assigneeId: e.target.value || null }))}
                   >
                     <option value="">Unassigned</option>
-                    {lead.assignee && !assignable.some((p) => p.id === lead.assignee!.id) && <option value={lead.assignee.id}>{lead.assignee.name || lead.assignee.email}</option>}
+                    {lead.assignee && !assignable.some((p) => p.id === lead.assignee!.id) && <option value={lead.assignee.id}>{personOption({ ...lead.assignee, role: people.find((x) => x.id === lead.assignee!.id)?.role })}</option>}
                     {assignable.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.id === me?.user.id ? `Me (${p.name || p.email})` : p.name || p.email}
+                        {personOption(p, me?.user.id)}
                       </option>
                     ))}
                   </select>
@@ -463,7 +468,13 @@ export function LeadDrawer({ id, people, onClose, onChanged, onOpen }: { id: str
                       <DueLabel iso={f.dueAt} done={!!f.doneAt} />
                       {f.note && <div className="small">{f.note}</div>}
                       <div className="muted small">
-                        {f.assignee ? `For ${f.assignee.name || f.assignee.email}` : 'No owner'}
+                        {f.assignee ? (
+                          <>
+                            For <Person p={f.assignee} people={people} inline />
+                          </>
+                        ) : (
+                          'No owner'
+                        )}
                         {f.doneAt ? ` · done ${timeAgo(f.doneAt)}${f.doneBy ? ` by ${f.doneBy.name || f.doneBy.email}` : ''}` : ''}
                       </div>
                     </div>
@@ -522,7 +533,8 @@ export function LeadDrawer({ id, people, onClose, onChanged, onOpen }: { id: str
                     </span>
                     <div className="grow">
                       <div className="small">
-                        <strong>{a.userName || 'System'}</strong> <span className="muted">· {ACTIVITY_TYPES.find((t) => t.key === a.type)?.label ?? ''} {timeAgo(a.createdAt)}</span>
+                        <strong>{a.userName || 'System'}</strong>
+                        {roleOfUser(people, a.userId) && <span className="role-tag role-tag-inline">{roleOfUser(people, a.userId)}</span>} <span className="muted">· {ACTIVITY_TYPES.find((t) => t.key === a.type)?.label ?? ''} {timeAgo(a.createdAt)}</span>
                       </div>
                       <div className="act-body">{a.body}</div>
                     </div>

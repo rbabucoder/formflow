@@ -4,7 +4,8 @@ import { config } from '../config.js';
 import { isUniqueViolation, prisma } from '../db.js';
 import { checkOrigin } from '../lib/domains.js';
 import { HttpError } from '../lib/errors.js';
-import { buildSubmissionSchema, formatSubmissionErrors, HONEYPOT_KEY, META_KEY, TOKEN_KEY, toPublicField, type FormField } from '../lib/fields.js';
+import { captchaBits, checkPow, isTokenUsed, markTokenUsed, releaseToken } from '../lib/captcha.js';
+import { buildSubmissionSchema, formatSubmissionErrors, HONEYPOT_KEY, META_KEY, POW_KEY, TOKEN_KEY, toPublicField, type FormField } from '../lib/fields.js';
 import { issueFormToken, verifyFormToken } from '../lib/formToken.js';
 import { cleanLeadMeta, dedupeKeys, formAvailability, sourceLabel, type Availability, type LeadMeta } from '../lib/leads.js';
 import { buildLeadEmail, queueLeadEmail } from '../lib/notify.js';
@@ -90,14 +91,15 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
     if (availability !== 'open') {
       return { name: form.name, closed: true, message: closedText(form, availability), opensAt: availability === 'scheduled' ? form.opensAt : null };
     }
-    await prisma.form.update({ where: { id: form.id }, data: { viewCount: { increment: 1 } } });
-    await bumpStat(form.id, 'views');
+    bumpStat(form.id, 'views');
     return {
       name: form.name,
       fields: fields.map(toPublicField),
       submitLabel: form.submitLabel,
       successMessage: form.successMessage,
       token: issueFormToken(form.id),
+      // The widget solves this in the background while the visitor types (lib/captcha.ts).
+      captcha: form.captcha && captchaBits() > 0 ? { bits: captchaBits() } : null,
     };
   });
 
@@ -105,7 +107,7 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
   app.post('/forms/:key/events', { bodyLimit: 1024, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { type } = z.object({ type: z.enum(['start']) }).parse(req.body ?? {});
     const { form, availability } = await loadAuthorizedForm(req);
-    if (availability === 'open' && type === 'start') await bumpStat(form.id, 'starts');
+    if (availability === 'open' && type === 'start') bumpStat(form.id, 'starts');
     return reply.status(204).send();
   });
 
@@ -126,12 +128,27 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
         throw new HttpError(400, 'This form has expired. Please reload the page and try again.', { code: 'form_expired' });
       }
 
+      // Invisible captcha: a solved token is good for one submission. It is claimed now, so parallel replays fail,
+      // and given back below if the visitor only has to fix something and send again.
+      const tokenStr = body[TOKEN_KEY] as string;
+      const needsCaptcha = form.captcha && captchaBits() > 0;
+      if (needsCaptcha) {
+        if (isTokenUsed(tokenStr)) throw new HttpError(400, 'This form has expired. Please reload the page and try again.', { code: 'form_expired' });
+        if (!checkPow(tokenStr, body[POW_KEY])) {
+          req.log.info({ formId: form.id }, 'captcha check failed');
+          throw new HttpError(400, 'The spam check did not pass. Please reload the page and try again.', { code: 'captcha_failed' });
+        }
+        markTokenUsed(tokenStr);
+      }
+      const giveBack = () => needsCaptcha && releaseToken(tokenStr);
+
       const result = buildSubmissionSchema(fields).safeParse(body);
       if (!result.success) {
+        giveBack();
         throw new HttpError(400, 'Please fix the highlighted fields', { fields: formatSubmissionErrors(result.error) });
       }
 
-      const { [HONEYPOT_KEY]: honeypot, [TOKEN_KEY]: _token, [META_KEY]: rawMeta, ...data } = result.data;
+      const { [HONEYPOT_KEY]: honeypot, [TOKEN_KEY]: _token, [POW_KEY]: _pow, [META_KEY]: rawMeta, ...data } = result.data;
       const success = () => reply.status(201).send({ ok: true, message: form.successMessage });
 
       // Bots fill hidden fields or submit faster than a human can. Pretend success so they don't adapt, but store nothing.
@@ -162,6 +179,7 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
           return created;
         });
       } catch (err) {
+        giveBack();
         if (!isUniqueViolation(err)) throw err;
         const existing = await prisma.submissionKey.findMany({
           where: { formId: form.id, OR: keys.map((k) => ({ fieldId: k.fieldId, valueHash: k.valueHash })) },

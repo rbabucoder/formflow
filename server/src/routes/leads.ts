@@ -228,10 +228,10 @@ export const leadRoutes: FastifyPluginAsync = async (app) => {
   app.get('/assignees', { preHandler: can('responses.view') }, async (req) => {
     const members = await prisma.membership.findMany({
       where: { orgId: orgIdOf(req), user: { status: 'active' } },
-      include: { user: { select: { id: true, name: true, email: true } } },
+      include: { user: { select: { id: true, name: true, email: true } }, role: { select: { name: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    return members.map((m) => m.user);
+    return members.map((m) => ({ ...m.user, role: m.role.name }));
   });
 
   app.get('/:id', { preHandler: can('responses.view') }, async (req) => {

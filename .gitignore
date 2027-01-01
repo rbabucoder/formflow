@@ -5,3 +5,5 @@ dist/
 .env
 !.env.example
 !server/.env.test
+*.db-shm
+*.db-wal

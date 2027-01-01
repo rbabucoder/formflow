@@ -10,7 +10,8 @@ const PATTERN_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(['text', 'phone
 export const HONEYPOT_KEY = '_hp';
 export const TOKEN_KEY = '_t';
 export const META_KEY = '_meta';
-const RESERVED_IDS = new Set([HONEYPOT_KEY, TOKEN_KEY, META_KEY]);
+export const POW_KEY = '_pow';
+const RESERVED_IDS = new Set([HONEYPOT_KEY, TOKEN_KEY, META_KEY, POW_KEY]);
 
 /**
  * Preset validation patterns. Users pick from these instead of writing their own regex,
@@ -200,6 +201,7 @@ export function buildSubmissionSchema(fields: FormField[]) {
   const shape: Record<string, z.ZodType> = {
     [HONEYPOT_KEY]: z.string().max(500).optional(),
     [TOKEN_KEY]: z.string().max(200).optional(), // checked separately (formToken.ts)
+    [POW_KEY]: z.union([z.string().max(20), z.number()]).optional(), // checked separately (captcha.ts)
     // Lead source is best-effort: malformed tracking data is dropped, never blocks a real lead.
     [META_KEY]: leadMetaSchema.optional().catch(undefined),
   };

@@ -44,21 +44,59 @@ export function bucketRange(fromDay: string, toDay: string, interval: Interval):
   return out;
 }
 
-/** Counts a form view or a "started filling" event for today. Never throws. */
-export async function bumpStat(formId: string, kind: 'views' | 'starts'): Promise<void> {
-  const day = dayKey(new Date());
-  try {
-    await prisma.formDailyStat.upsert({
-      where: { formId_day: { formId, day } },
-      create: { formId, day, [kind]: 1 },
-      update: { [kind]: { increment: 1 } },
-    });
-  } catch {
-    // Two first-of-the-day upserts can race on the unique key; the retry hits the update branch.
-    await prisma.formDailyStat
-      .update({ where: { formId_day: { formId, day } }, data: { [kind]: { increment: 1 } } })
-      .catch(() => undefined);
-  }
+// ---------- View / start counters ----------
+// Every widget load is a view. Writing each one straight to the database would turn a traffic spike into
+// thousands of writes on the same rows, so counts are added up in memory and saved in one go every few seconds.
+
+type Counts = { views: number; starts: number };
+const pending = new Map<string, Counts>(); // key: formId|day
+let flushing: Promise<void> | null = null;
+
+/** Counts a form view or a "started filling" event for today. Instant; saved by flushStats(). */
+export function bumpStat(formId: string, kind: 'views' | 'starts'): void {
+  const key = `${formId}|${dayKey(new Date())}`;
+  const c = pending.get(key) ?? { views: 0, starts: 0 };
+  c[kind]++;
+  pending.set(key, c);
+}
+
+/** Saves buffered counts (daily stats + the form's total views). Safe to call any time; never throws. */
+export function flushStats(): Promise<void> {
+  if (flushing) return flushing.then(() => (pending.size ? flushStats() : undefined));
+  if (!pending.size) return Promise.resolve();
+  const batch = [...pending.entries()];
+  pending.clear();
+  flushing = (async () => {
+    const totals = new Map<string, number>();
+    for (const [key, c] of batch) {
+      const [formId, day] = key.split('|') as [string, string];
+      if (c.views) totals.set(formId, (totals.get(formId) ?? 0) + c.views);
+      try {
+        await prisma.formDailyStat.upsert({
+          where: { formId_day: { formId, day } },
+          create: { formId, day, views: c.views, starts: c.starts },
+          update: { views: { increment: c.views }, starts: { increment: c.starts } },
+        });
+      } catch {
+        // Form deleted in the meantime (or a rare unique race): drop this row's counts.
+      }
+    }
+    for (const [formId, n] of totals) {
+      await prisma.form.update({ where: { id: formId }, data: { viewCount: { increment: n } } }).catch(() => undefined);
+    }
+  })().finally(() => {
+    flushing = null;
+  });
+  return flushing;
+}
+
+export function startStatsFlusher(everyMs = 5000): () => Promise<void> {
+  const timer = setInterval(() => void flushStats(), everyMs);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    await flushStats();
+  };
 }
 
 const offsetFormatters = new Map<string, Intl.DateTimeFormat>();

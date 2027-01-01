@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate, NavLink, Outlet, useNavigate } from 'react-router';
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../api';
 import { homePath, useAuth } from '../auth';
 import type { Permission } from '../types';
@@ -123,6 +123,16 @@ export function Layout() {
   const { me, logout, can } = useAuth();
   const navigate = useNavigate();
   const badge = useFollowUpBadge(!!me?.org && can('responses.view'), me?.org?.id);
+  const location = useLocation();
+  const [navOpen, setNavOpen] = useState(false);
+  // On phones the sidebar is a slide-in menu: close it after navigating.
+  useEffect(() => setNavOpen(false), [location.pathname, location.search]);
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setNavOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navOpen]);
   if (!me) return null;
   // Platform admins without a company still get the admin area.
   const inAdminOnly = !me.org;
@@ -134,7 +144,25 @@ export function Layout() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <header className="mobile-bar">
+        <button className="icon-btn menu-btn" onClick={() => setNavOpen(true)} aria-label="Open menu" aria-expanded={navOpen}>
+          ☰
+        </button>
+        <div className="brand brand-mobile">
+          <span className="brand-mark">F</span>
+          FormFlow
+        </div>
+        {badge.count > 0 && (
+          <NavLink to="/follow-ups" className={`nav-badge${badge.overdue ? ' alert' : ''}`} title="Follow-ups due">
+            {badge.count}
+          </NavLink>
+        )}
+      </header>
+      {navOpen && <div className="sidebar-backdrop" onClick={() => setNavOpen(false)} />}
+      <aside className={`sidebar${navOpen ? ' open' : ''}`} aria-label="Main menu">
+        <button className="icon-btn sidebar-close" onClick={() => setNavOpen(false)} aria-label="Close menu">
+          ✕
+        </button>
         <div className="brand">
           <span className="brand-mark">F</span>
           FormFlow
