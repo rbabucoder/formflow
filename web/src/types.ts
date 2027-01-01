@@ -247,8 +247,11 @@ export interface Form {
   closedMessage: string;
   dedupeFields: string[];
   notifyEmails: string[];
-  /** Invisible captcha on submissions */
+  /** Captcha (proof of work) on submissions */
   captcha: boolean;
+  /** checkbox: visitors tick a box showing captchaLabel; invisible: nothing to click */
+  captchaStyle: CaptchaStyle;
+  captchaLabel: string;
   availability?: Availability;
   createdAt: string;
   updatedAt: string;
@@ -274,7 +277,12 @@ export type FormInput = Pick<
   | 'dedupeFields'
   | 'notifyEmails'
   | 'captcha'
+  | 'captchaStyle'
+  | 'captchaLabel'
 >;
+
+export type CaptchaStyle = 'checkbox' | 'invisible';
+export const DEFAULT_CAPTCHA_LABEL = "I'm not a robot";
 
 export const DEDUPE_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(['email', 'phone', 'text']);
 

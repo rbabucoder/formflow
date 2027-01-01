@@ -94,13 +94,15 @@ export async function buildApp() {
 
   app.get('/api/health', async () => ({ ok: true }));
 
+  // Production reads the widget once. In development it is re-read on every request, because
+  // `tsx watch` restarts only for .ts changes and edits to widget.js would otherwise not show up.
   const widgetSource = readFileSync(WIDGET_PATH, 'utf8');
   app.get('/widget.js', async (_req, reply) => {
     return reply
       .header('Content-Type', 'application/javascript; charset=utf-8')
       .header('Cache-Control', config.isProd ? 'public, max-age=300' : 'no-cache')
       .header('Cross-Origin-Resource-Policy', 'cross-origin')
-      .send(widgetSource);
+      .send(config.isProd ? widgetSource : readFileSync(WIDGET_PATH, 'utf8'));
   });
 
   // In production the server also serves the built dashboard (web/dist) as a single-page app.

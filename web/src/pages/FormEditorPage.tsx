@@ -7,7 +7,18 @@ import { FieldEditor } from '../components/FieldEditor';
 import { FormPreview } from '../components/FormPreview';
 import { isoToLocalInput, LeadSettings, localInputToIso, type LeadSettingsValue } from '../components/LeadSettings';
 import { WebhooksPanel } from '../components/WebhooksPanel';
-import { DEDUPE_TYPES, LENGTH_TYPES, OPTION_TYPES, PATTERN_TYPES, type Domain, type Form, type FormField, type PatternOption } from '../types';
+import {
+  DEDUPE_TYPES,
+  DEFAULT_CAPTCHA_LABEL,
+  LENGTH_TYPES,
+  OPTION_TYPES,
+  PATTERN_TYPES,
+  type CaptchaStyle,
+  type Domain,
+  type Form,
+  type FormField,
+  type PatternOption,
+} from '../types';
 import { issueCount, parseEmailList, validateForm } from '../validation';
 
 /** Local editing state: a stable React key, and whether the ID should follow the label. */
@@ -20,6 +31,8 @@ interface Meta extends LeadSettingsValue {
   isActive: boolean;
   allowedHosts: string[];
   captcha: boolean;
+  captchaStyle: CaptchaStyle;
+  captchaLabel: string;
 }
 
 let uidCounter = 0;
@@ -72,6 +85,8 @@ const metaFrom = (f: Form): Meta => ({
   isActive: f.isActive,
   allowedHosts: f.allowedHosts,
   captcha: f.captcha,
+  captchaStyle: f.captchaStyle,
+  captchaLabel: f.captchaLabel,
   opensAt: isoToLocalInput(f.opensAt),
   closesAt: isoToLocalInput(f.closesAt),
   maxSubmissions: f.maxSubmissions == null ? '' : String(f.maxSubmissions),
@@ -92,6 +107,8 @@ export function FormEditorPage() {
     isActive: true,
     allowedHosts: [],
     captcha: true,
+    captchaStyle: 'checkbox',
+    captchaLabel: DEFAULT_CAPTCHA_LABEL,
     opensAt: '',
     closesAt: '',
     maxSubmissions: '',
@@ -218,6 +235,8 @@ export function FormEditorPage() {
         isActive: meta.isActive,
         allowedHosts: meta.allowedHosts,
         captcha: meta.captcha,
+        captchaStyle: meta.captchaStyle,
+        captchaLabel: meta.captchaLabel.trim() || DEFAULT_CAPTCHA_LABEL,
         opensAt: localInputToIso(meta.opensAt),
         closesAt: localInputToIso(meta.closesAt),
         maxSubmissions: meta.maxSubmissions.trim() ? Number(meta.maxSubmissions) : null,
@@ -348,13 +367,51 @@ export function FormEditorPage() {
             </label>
             <label className="checkbox-row">
               <input type="checkbox" checked={meta.captcha} onChange={(e) => updateMeta({ captcha: e.target.checked })} />
-              <span>Spam protection (invisible captcha)</span>
+              <span>Spam protection (captcha)</span>
               <span className={`badge ${meta.captcha ? 'badge-green' : 'badge-amber'}`}>{meta.captcha ? 'On' : 'Off'}</span>
             </label>
             <p className="muted small">
-              Visitors don't see or click anything. Their browser solves a tiny puzzle in the background while they fill the form, which
-              stops bots from flooding you with fake entries. Recommended: keep it on.
+              While the visitor fills the form, their browser solves a tiny puzzle in the background. It is instant for people but costly
+              for bots sending fake entries. Recommended: keep it on.
             </p>
+            {meta.captcha && (
+              <div className="captcha-options">
+                <label className="checkbox-row">
+                  <input
+                    type="radio"
+                    name="captcha-style"
+                    checked={meta.captchaStyle === 'checkbox'}
+                    onChange={() => updateMeta({ captchaStyle: 'checkbox' })}
+                  />
+                  <span>
+                    <strong>Tick box</strong> <span className="muted">&mdash; visitors tick a box before sending</span>
+                  </span>
+                </label>
+                {meta.captchaStyle === 'checkbox' && (
+                  <label className="stack captcha-label">
+                    <span className="lbl">Tick box text</span>
+                    <input
+                      className="input"
+                      value={meta.captchaLabel}
+                      maxLength={60}
+                      placeholder={DEFAULT_CAPTCHA_LABEL}
+                      onChange={(e) => updateMeta({ captchaLabel: e.target.value })}
+                    />
+                  </label>
+                )}
+                <label className="checkbox-row">
+                  <input
+                    type="radio"
+                    name="captcha-style"
+                    checked={meta.captchaStyle === 'invisible'}
+                    onChange={() => updateMeta({ captchaStyle: 'invisible' })}
+                  />
+                  <span>
+                    <strong>Invisible</strong> <span className="muted">&mdash; nothing to click, the check runs in the background</span>
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="card">
@@ -415,7 +472,7 @@ export function FormEditorPage() {
               <h3>Live preview</h3>
               {dirty && <span className="badge badge-amber">Unsaved</span>}
             </div>
-            <FormPreview name={meta.name} fields={fields} submitLabel={meta.submitLabel} />
+            <FormPreview name={meta.name} fields={fields} submitLabel={meta.submitLabel} captchaLabel={meta.captcha && meta.captchaStyle === 'checkbox' ? meta.captchaLabel : null} />
           </div>
           <EmbedCode publicKey={form.publicKey} />
         </aside>

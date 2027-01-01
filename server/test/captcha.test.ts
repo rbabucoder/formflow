@@ -89,7 +89,7 @@ describe('captcha', () => {
     assert.equal(put.json().form.captcha, true, 'saving without the setting keeps it');
 
     const form = await loadForm(formKey);
-    assert.deepEqual(form.captcha, { bits: BITS });
+    assert.deepEqual(form.captcha, { bits: BITS, style: 'checkbox', label: "I'm not a robot" });
     assert.match(form.token, /^\d+\.[\w-]+\.[\w-]+$/);
     assert.notEqual(form.token, (await loadForm(formKey)).token, 'every load gets its own token');
   });
@@ -138,6 +138,40 @@ describe('captcha', () => {
     assert.deepEqual(results.map((r) => r.statusCode).sort(), [201, 400, 400, 400, 400]);
   });
 
+  test('tick box text can be changed, or the captcha made invisible', async () => {
+    const base = {
+      name: 'Enquiry',
+      submitLabel: 'Send',
+      successMessage: 'Thanks',
+      isActive: true,
+      fields: [
+        { id: 'full_name', label: 'Full name', type: 'text', required: true },
+        { id: 'email', label: 'Email', type: 'email', required: true },
+      ],
+    };
+    const custom = await call('PUT', `/api/forms/${formId}`, owner, { ...base, captchaLabel: '  Main insaan hoon  ' });
+    assert.equal(custom.statusCode, 200, custom.body);
+    assert.equal(custom.json().form.captchaLabel, 'Main insaan hoon');
+    assert.deepEqual((await loadForm(formKey)).captcha, { bits: BITS, style: 'checkbox', label: 'Main insaan hoon' });
+
+    assert.equal((await call('PUT', `/api/forms/${formId}`, owner, { ...base, captchaLabel: 'x'.repeat(61) })).statusCode, 400);
+    assert.equal((await call('PUT', `/api/forms/${formId}`, owner, { ...base, captchaLabel: '   ' })).statusCode, 400);
+    assert.equal((await call('PUT', `/api/forms/${formId}`, owner, { ...base, captchaStyle: 'puzzle' })).statusCode, 400);
+
+    const invisible = await call('PUT', `/api/forms/${formId}`, owner, { ...base, captchaStyle: 'invisible' });
+    assert.equal(invisible.statusCode, 200, invisible.body);
+    const form = await loadForm(formKey);
+    assert.deepEqual(form.captcha, { bits: BITS, style: 'invisible' }, 'no tick box text for the invisible style');
+    // Invisible still needs the proof of work.
+    assert.equal((await post(formKey, { full_name: 'Inv', email: 'inv@example.com', _t: form.token })).json().details.code, 'captcha_failed');
+    assert.equal((await post(formKey, { full_name: 'Inv', email: 'inv@example.com', _t: form.token, _pow: solve(form.token, BITS) })).statusCode, 201);
+
+    const logs = await prisma.auditLog.findMany({ where: { targetId: formId, action: 'form.updated' } });
+    assert.ok(logs.some((l) => JSON.parse(l.meta).captchaStyle === 'invisible'), 'style changes are logged');
+    const back = await call('PUT', `/api/forms/${formId}`, owner, { ...base, captchaStyle: 'checkbox' });
+    assert.equal(back.json().form.captchaLabel, 'Main insaan hoon', 'the text is kept while invisible');
+  });
+
   test('the captcha can be switched off per form', async () => {
     const put = await call('PUT', `/api/forms/${formId}`, owner, {
       name: 'Enquiry',
@@ -160,6 +194,7 @@ describe('captcha', () => {
 
     const copy = await call('POST', `/api/forms/${formId}/duplicate`, owner);
     assert.equal(copy.json().form.captcha, false, 'a copy keeps the setting');
+    assert.equal(copy.json().form.captchaLabel, 'Main insaan hoon');
 
     const logs = await prisma.auditLog.findMany({ where: { targetId: formId, action: 'form.updated' } });
     assert.ok(logs.some((l) => JSON.parse(l.meta).captcha === 'off'), 'turning it off is logged');

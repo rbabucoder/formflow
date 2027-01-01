@@ -99,7 +99,10 @@ export const publicRoutes: FastifyPluginAsync = async (app) => {
       successMessage: form.successMessage,
       token: issueFormToken(form.id),
       // The widget solves this in the background while the visitor types (lib/captcha.ts).
-      captcha: form.captcha && captchaBits() > 0 ? { bits: captchaBits() } : null,
+      captcha:
+        form.captcha && captchaBits() > 0
+          ? { bits: captchaBits(), style: form.captchaStyle, label: form.captchaStyle === 'checkbox' ? form.captchaLabel : undefined }
+          : null,
     };
   });
 

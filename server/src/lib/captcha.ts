@@ -11,6 +11,9 @@ import { config } from '../config.js';
  * The answer arrives in the submission's "_pow" field (POW_KEY in fields.ts).
  */
 
+/** checkbox: the widget shows an "I'm not a robot" tick box (custom text); invisible: nothing to click. */
+export const CAPTCHA_STYLES = ['checkbox', 'invisible'] as const;
+
 /** Bits of work required right now; 0 switches the check off everywhere. */
 export const captchaBits = () => config.CAPTCHA_BITS;
 

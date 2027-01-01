@@ -9,6 +9,7 @@ import { normalizeHostname } from '../lib/domains.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { DEFAULT_FIELDS, fieldsSchema, PATTERNS, type FormField } from '../lib/fields.js';
 import { DEDUPE_TYPES, formAvailability, sourceLabel, type LeadMeta } from '../lib/leads.js';
+import { CAPTCHA_STYLES } from '../lib/captcha.js';
 import { flushStats } from '../lib/stats.js';
 import { enqueueSubmissionEvent, newWebhookSecret } from '../lib/webhooks.js';
 
@@ -31,6 +32,8 @@ const formBody = z
       .max(5, 'At most 5 notification emails')
       .optional(),
     captcha: z.boolean().optional(),
+    captchaStyle: z.enum(CAPTCHA_STYLES).optional(),
+    captchaLabel: z.string().trim().min(1, 'Tick box text is required').max(60, 'Keep the tick box text under 60 characters').optional(),
   })
   .strict()
   .superRefine((b, ctx) => {
@@ -77,6 +80,8 @@ export function serializeForm(f: Form & { _count?: { submissions: number; webhoo
     dedupeFields: JSON.parse(f.dedupeFields) as string[],
     notifyEmails: JSON.parse(f.notifyEmails) as string[],
     captcha: f.captcha,
+    captchaStyle: f.captchaStyle,
+    captchaLabel: f.captchaLabel,
     availability: f._count ? formAvailability(f, f._count.submissions) : undefined,
     createdAt: f.createdAt,
     updatedAt: f.updatedAt,
@@ -176,6 +181,8 @@ export const formRoutes: FastifyPluginAsync = async (app) => {
         dedupeFields: JSON.stringify(dedupeFields),
         notifyEmails: notifyEmails && JSON.stringify(notifyEmails),
         captcha: body.captcha,
+        captchaStyle: body.captchaStyle,
+        captchaLabel: body.captchaLabel,
       },
       include: withCount,
     });
@@ -183,7 +190,8 @@ export const formRoutes: FastifyPluginAsync = async (app) => {
     await audit(req, action, {
       targetType: 'form',
       targetId: id,
-      meta: { name: form.name, ...(existing.captcha !== form.captcha ? { captcha: form.captcha ? 'on' : 'off' } : {}) },
+      meta: { name: form.name, ...(existing.captcha !== form.captcha ? { captcha: form.captcha ? 'on' : 'off' } : {}),
+        ...(existing.captchaStyle !== form.captchaStyle ? { captchaStyle: form.captchaStyle } : {}) },
     });
     return { form: serializeForm(form) };
   });
@@ -209,6 +217,8 @@ export const formRoutes: FastifyPluginAsync = async (app) => {
         dedupeFields: src.dedupeFields,
         notifyEmails: src.notifyEmails,
         captcha: src.captcha,
+        captchaStyle: src.captchaStyle,
+        captchaLabel: src.captchaLabel,
       },
       include: withCount,
     });

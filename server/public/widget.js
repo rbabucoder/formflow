@@ -62,6 +62,18 @@
     '.ff-success{padding:20px;border-radius:var(--ff-radius);background:#ecfdf5;color:#065f46;font-weight:500}',
     '.ff-closed{padding:20px;border-radius:var(--ff-radius);background:#f3f4f6;color:#374151}',
     '.ff-hp{position:absolute!important;left:-10000px!important;width:1px;height:1px;overflow:hidden}',
+    '.ff-captcha-wrap{margin:0 0 14px}',
+    '.ff-captcha{display:flex;align-items:center;gap:12px;border:1px solid var(--ff-border);border-radius:var(--ff-radius);background:#f9fafb;padding:10px 12px}',
+    '.ff-captcha-wrap.ff-invalid .ff-captcha{border-color:var(--ff-error)}',
+    '.ff-check{flex:none;width:24px;height:24px;margin:0;padding:0;border:2px solid #9ca3af;border-radius:6px;background:#fff;color:#fff;cursor:pointer;display:grid;place-items:center;font:700 15px/1 var(--ff-font);transition:background .15s,border-color .15s}',
+    '.ff-check:focus-visible{outline:2px solid var(--ff-primary);outline-offset:2px}',
+    '.ff-check[aria-checked="true"]{background:#16a34a;border-color:#16a34a;cursor:default}',
+    '.ff-check.ff-busy{border-color:#d1d5db;border-top-color:var(--ff-primary);border-radius:50%;animation:ff-spin .7s linear infinite}',
+    '@keyframes ff-spin{to{transform:rotate(360deg)}}',
+    '@media (prefers-reduced-motion:reduce){.ff-check.ff-busy{animation:none}}',
+    '.ff-captcha-text{flex:1;font-size:14px;font-weight:550;cursor:pointer;user-select:none}',
+    '.ff-captcha-note{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--ff-muted);white-space:nowrap}',
+    '.ff-captcha-note svg{width:14px;height:14px;color:#16a34a}',
   ].join('');
 
   function h(tag, attrs, children) {
@@ -78,6 +90,18 @@
       if (c) node.appendChild(c);
     });
     return node;
+  }
+
+  function shieldIcon() {
+    var NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS(NS, 'path');
+    path.setAttribute('fill', 'currentColor');
+    path.setAttribute('d', 'M12 2 4 5v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z');
+    svg.appendChild(path);
+    return svg;
   }
 
   function parseResponse(res) {
@@ -337,6 +361,55 @@
       ]),
     );
 
+    // "I'm not a robot" tick (the form owner can change the text, or choose the invisible style). The real check is the proof of work already running in the background;
+    // by the time a person ticks the box it is usually done, so the tick is instant.
+    var captchaUi = form.captcha && form.captcha.style !== 'invisible' ? buildCaptchaBox(form.captcha.label || "I'm not a robot") : null;
+    if (captchaUi) formEl.appendChild(captchaUi.wrap);
+
+    function buildCaptchaBox(label) {
+      var ui = { checked: false, busy: false };
+      ui.check = h('button', {
+        type: 'button',
+        class: 'ff-check',
+        role: 'checkbox',
+        'aria-checked': 'false',
+        'aria-labelledby': 'ff-captcha-text',
+        'aria-describedby': 'ff-captcha-err',
+      });
+      ui.text = h('span', { class: 'ff-captcha-text', id: 'ff-captcha-text', text: label });
+      ui.error = h('div', { class: 'ff-error', id: 'ff-captcha-err', 'aria-live': 'polite' });
+      var note = h('span', { class: 'ff-captcha-note' }, [shieldIcon(), document.createTextNode('Spam protected')]);
+      ui.wrap = h('div', { class: 'ff-captcha-wrap' }, [h('div', { class: 'ff-captcha' }, [ui.check, ui.text, note]), ui.error]);
+      ui.setError = function (message) {
+        ui.error.textContent = message || '';
+        ui.wrap.classList.toggle('ff-invalid', !!message);
+      };
+      var tick = function () {
+        if (ui.checked || ui.busy) return;
+        ui.busy = true;
+        ui.setError('');
+        ui.check.classList.add('ff-busy');
+        ui.check.setAttribute('aria-busy', 'true');
+        ui.text.textContent = 'Verifying\u2026';
+        var atLeast = new Promise(function (resolve) {
+          setTimeout(resolve, 400);
+        });
+        Promise.all([captchaAnswer, atLeast]).then(function () {
+          ui.busy = false;
+          ui.checked = true;
+          ui.check.classList.remove('ff-busy');
+          ui.check.removeAttribute('aria-busy');
+          ui.check.setAttribute('aria-checked', 'true');
+          ui.check.textContent = '\u2713';
+          ui.text.textContent = 'Verified';
+          ui.setError('');
+        });
+      };
+      ui.check.addEventListener('click', tick);
+      ui.text.addEventListener('click', tick);
+      return ui;
+    }
+
     var button = h('button', { type: 'submit', class: 'ff-btn', text: form.submitLabel || 'Submit' });
     var formError = h('div', { class: 'ff-form-error', role: 'alert' });
     formEl.appendChild(button);
@@ -408,9 +481,17 @@
       payload._hp = formEl.querySelector('input[name="_hp"]').value;
       payload._meta = leadMeta();
 
+      // Still verifying is fine: sending waits for the answer anyway.
+      var captchaMissing = !!captchaUi && !captchaUi.checked && !captchaUi.busy;
+      if (captchaUi) captchaUi.setError(captchaMissing ? 'Please tick the box to continue' : '');
+
       if (firstInvalid) {
         var target = refs[firstInvalid].wrap.querySelector('input,select,textarea');
         if (target) target.focus();
+        return;
+      }
+      if (captchaMissing) {
+        captchaUi.check.focus();
         return;
       }
 

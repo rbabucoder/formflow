@@ -180,6 +180,13 @@ textarea.input { resize: vertical; }
 .preview-title { font-size: 18px; margin-bottom: 14px; }
 .preview-field { margin-bottom: 12px; }
 .preview-label { display: block; font-size: 14px; font-weight: 550; margin-bottom: 5px; }
+.preview-captcha { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: 8px; background: #f9fafb; padding: 9px 11px; margin-bottom: 12px; }
+.preview-check { flex: none; width: 20px; height: 20px; border: 2px solid #9ca3af; border-radius: 5px; background: #fff; }
+.preview-captcha-text { flex: 1; font-size: 14px; font-weight: 550; }
+.captcha-options { display: grid; gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #fafafa; }
+.captcha-options .checkbox-row { align-items: flex-start; }
+.captcha-options .checkbox-row input { margin-top: 2px; }
+.captcha-label { margin: 0 0 2px 24px; }
 .req { color: var(--danger); margin-left: 2px; }
 .choice { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 3px 0; }
 

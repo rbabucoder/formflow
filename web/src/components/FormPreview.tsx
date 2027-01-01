@@ -1,13 +1,15 @@
-import type { FormField } from '../types';
+import { DEFAULT_CAPTCHA_LABEL, type FormField } from '../types';
 
 interface Props {
   name: string;
   fields: FormField[];
   submitLabel: string;
+  /** Text of the tick box the widget adds when spam protection uses the checkbox style; omit for none */
+  captchaLabel?: string | null;
 }
 
 /** Visual preview that mirrors the embedded widget's layout. Not submittable. */
-export function FormPreview({ name, fields, submitLabel }: Props) {
+export function FormPreview({ name, fields, submitLabel, captchaLabel }: Props) {
   return (
     <form className="preview" onSubmit={(e) => e.preventDefault()}>
       <h3 className="preview-title">{name || 'Untitled form'}</h3>
@@ -48,6 +50,13 @@ export function FormPreview({ name, fields, submitLabel }: Props) {
           </div>
         );
       })}
+      {captchaLabel != null && (
+        <div className="preview-captcha">
+          <span className="preview-check" aria-hidden="true" />
+          <span className="preview-captcha-text">{captchaLabel.trim() || DEFAULT_CAPTCHA_LABEL}</span>
+          <span className="muted small">🛡 Spam protected</span>
+        </div>
+      )}
       <button type="submit" className="btn btn-primary btn-block" disabled>
         {submitLabel || 'Submit'}
       </button>

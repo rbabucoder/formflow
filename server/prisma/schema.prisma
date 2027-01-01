@@ -200,6 +200,9 @@ model Form {
   notifyEmails   String          @default("[]")
   /// Invisible captcha (proof of work, lib/captcha.ts) required on submissions
   captcha        Boolean         @default(true)
+  /// checkbox: visitors tick a box (captchaLabel) before sending | invisible: nothing to click
+  captchaStyle   String          @default("checkbox")
+  captchaLabel   String          @default("I'm not a robot")
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   submissions    Submission[]
